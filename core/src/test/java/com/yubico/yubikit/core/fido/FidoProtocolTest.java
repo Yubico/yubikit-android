@@ -16,6 +16,10 @@
 
 package com.yubico.yubikit.core.fido;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.yubico.yubikit.core.application.CommandState;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -28,6 +32,7 @@ import java.util.List;
 import java.util.function.IntUnaryOperator;
 import org.junit.Assert;
 import org.junit.Test;
+import org.slf4j.LoggerFactory;
 
 /**
  * CTAPHID message framing in {@link FidoProtocol}, against a scripted authenticator.
@@ -318,6 +323,35 @@ public class FidoProtocolTest {
 
     Assert.assertArrayEquals(
         pattern(10), protocol.sendAndReceive(CTAPHID_CBOR, new byte[] {0x04}, null));
+  }
+
+  @Test
+  public void testPacketsForOtherChannelsAreNotTraced() throws IOException {
+    Authenticator authenticator = new Authenticator();
+    FidoProtocol protocol = open(authenticator);
+    authenticator.queue(0x0a0b0c0d, CTAPHID_CBOR, pattern(100), seq -> seq);
+    authenticator.queue(pattern(10));
+    Logger logger = (Logger) LoggerFactory.getLogger(FidoProtocol.class);
+    Level level = logger.getLevel();
+    ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    logger.setLevel(Level.TRACE);
+    try {
+      protocol.sendAndReceive(CTAPHID_CBOR, new byte[] {0x04}, null);
+    } finally {
+      logger.setLevel(level);
+      logger.detachAppender(appender);
+    }
+
+    List<String> received = new ArrayList<>();
+    for (ILoggingEvent event : appender.list) {
+      if (event.getLevel() == Level.TRACE && event.getMessage().startsWith("Received")) {
+        received.add(event.getFormattedMessage());
+      }
+    }
+    Assert.assertEquals(1, received.size());
+    Assert.assertTrue(received.get(0), received.get(0).contains(": 01 02 03 04 "));
   }
 
   @Test

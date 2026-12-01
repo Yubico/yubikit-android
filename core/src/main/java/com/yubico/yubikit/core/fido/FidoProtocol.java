@@ -160,14 +160,14 @@ public class FidoProtocol implements Closeable {
       }
 
       connection.receive(buffer);
-      if (logger.isTraceEnabled()) {
-        logger.trace("Received over fido: {}", StringUtils.bytesToHex(buffer));
-      }
       int responseChannel = packet.getInt();
       if (responseChannel != channelId) {
         // Other applications may use the device on their own channels; their packets are not ours
         logger.debug("Ignoring packet for channel 0x{}", String.format("%08x", responseChannel));
         continue;
+      }
+      if (logger.isTraceEnabled()) {
+        logger.trace("Received over fido: {}", StringUtils.bytesToHex(buffer));
       }
       if (response == null) {
         byte responseCmd = packet.get();

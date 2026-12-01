@@ -75,6 +75,7 @@
           and "required" fails with ExtensionNotSupportedException
   - piv: a public key reported by the YubiKey is rejected when it holds more than 16
          TLVs or repeats the key's tag
+  - core: CTAPHID traces only the packets received on its own channel
   - build: updated dependencies, GitHub Actions and the Gradle wrapper (9.9.2)
 * Version 3.3.0 (released 2026-10-29)
  ** new:
