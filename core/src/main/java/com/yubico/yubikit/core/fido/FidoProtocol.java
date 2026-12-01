@@ -24,6 +24,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.concurrent.TimeUnit;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,6 +62,12 @@ public class FidoProtocol implements Closeable {
    * broadcast channel at the same time, before giving up.
    */
   private static final int MAX_FOREIGN_INIT_RESPONSES = 8;
+
+  /**
+   * Time to wait after sending CTAPHID_CANCEL for the response to a cancelled command, and between
+   * packets of that response.
+   */
+  static final long CANCEL_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(5);
 
   /**
    * Protocol capabilities
@@ -172,9 +179,17 @@ public class FidoProtocol implements Closeable {
     ByteBuffer packet = ByteBuffer.wrap(buffer);
     int seq = 0;
     ByteBuffer response = null;
+    // After CTAPHID_CANCEL, the time CANCEL was sent or the last response packet arrived
+    long cancelProgressAt = 0;
+    boolean cancelSent = false;
     do {
       packet.clear();
-      if (state.waitForCancel(0)) {
+      if (cancelSent) {
+        if (nanoTime() - cancelProgressAt > CANCEL_TIMEOUT_NANOS) {
+          throw new IOException(
+              "Command cancelled, but the response did not complete after CTAPHID_CANCEL");
+        }
+      } else if (state.waitForCancel(0)) {
         logger.debug("sending CTAP cancel...");
         Arrays.fill(buffer, (byte) 0);
         packet.putInt(channelId).put(CTAPHID_CANCEL);
@@ -183,6 +198,8 @@ public class FidoProtocol implements Closeable {
           logger.trace("Sent over fido: {}", StringUtils.bytesToHex(buffer));
         }
         packet.clear();
+        cancelSent = true;
+        cancelProgressAt = nanoTime();
       }
 
       connection.receive(buffer);
@@ -223,9 +240,18 @@ public class FidoProtocol implements Closeable {
         }
       }
       response.put(buffer, packet.position(), Math.min(packet.remaining(), response.remaining()));
+      if (cancelSent) {
+        // KEEPALIVE does not get here, so it does not extend the wait
+        cancelProgressAt = nanoTime();
+      }
     } while (response == null || response.hasRemaining());
 
     return response.array();
+  }
+
+  /** Returns the current time for the cancel timeout, see {@link System#nanoTime()}. */
+  long nanoTime() {
+    return System.nanoTime();
   }
 
   public Version getVersion() {
