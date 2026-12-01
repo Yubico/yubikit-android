@@ -80,6 +80,8 @@
           instead of failing with "Got wrong nonce!"
   - core: a cancelled CTAPHID command sends CTAPHID_CANCEL once, and fails with an
           IOException when no packet of its response arrives for 5 seconds after that
+  - oath: calculateCode() fails with an IOException caused by BadResponseException
+          when the response is not valid TLV, instead of an unchecked exception
   - build: updated dependencies, GitHub Actions and the Gradle wrapper (9.9.2)
 * Version 3.3.0 (released 2026-10-29)
  ** new:
