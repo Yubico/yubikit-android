@@ -85,6 +85,13 @@
              WebAuthnClientException; a FIDO request whose activity cannot be started
              returns the error instead of failing every later request with
              "A FIDO request is already in progress"
+  - piv: the PivProvider KeyStore's deleteEntry() also deletes the private key on
+         firmware 5.7.0 and later, except in the attestation slot (F9); on older
+         firmware it deletes only the certificate, as before, and from firmware 5.3.0
+         getKey() still returns the key that remains in the slot. On firmware 5.3.0 and
+         later, getKey() returns null for an empty slot and getEntry() returns a
+         TrustedCertificateEntry for a slot with a certificate but no key, instead of
+         throwing
   - build: updated dependencies, GitHub Actions and the Gradle wrapper (9.9.2)
 * Version 3.3.0 (released 2026-10-29)
  ** new:
