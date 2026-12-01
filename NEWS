@@ -60,6 +60,12 @@
   - fido: makeCredential fails with BadResponseException (over CTAP1, an IOException
           caused by it) when the authenticator returns a malformed credential public key,
           instead of an unchecked exception
+  - fido: over CTAP1, a key handle the authenticator does not recognize no longer aborts
+          getAssertion or makeCredential, and key handles longer than 255 bytes are
+          skipped; Ctap1Session.authenticate() rejects them with IllegalArgumentException
+  - fido: over CTAP1, cancelling while makeCredential or getAssertion waits for touch
+          reports TIMEOUT, as over CTAP2, and an authenticator that wrongly accepts a
+          check-only request fails with OTHER_ERROR instead of an IOException
   - build: updated dependencies, GitHub Actions and the Gradle wrapper (9.9.2)
 * Version 3.3.0 (released 2026-10-29)
  ** new:
