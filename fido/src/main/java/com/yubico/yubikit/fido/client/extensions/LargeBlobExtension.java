@@ -23,11 +23,13 @@ import com.yubico.yubikit.core.application.CommandException;
 import com.yubico.yubikit.fido.ctap.ClientPin;
 import com.yubico.yubikit.fido.ctap.Ctap2Session;
 import com.yubico.yubikit.fido.ctap.PinUvAuthProtocol;
+import com.yubico.yubikit.fido.webauthn.AuthenticatorSelectionCriteria;
 import com.yubico.yubikit.fido.webauthn.ClientExtensionResultProvider;
 import com.yubico.yubikit.fido.webauthn.Extensions;
 import com.yubico.yubikit.fido.webauthn.PublicKeyCredentialCreationOptions;
 import com.yubico.yubikit.fido.webauthn.PublicKeyCredentialDescriptor;
 import com.yubico.yubikit.fido.webauthn.PublicKeyCredentialRequestOptions;
+import com.yubico.yubikit.fido.webauthn.ResidentKeyRequirement;
 import com.yubico.yubikit.fido.webauthn.SerializationType;
 import java.io.IOException;
 import java.security.GeneralSecurityException;
@@ -127,6 +129,18 @@ public class LargeBlobExtension extends Extension {
         throw new ExtensionNotSupportedException(
             "Authenticator does not support large blob storage");
       }
+      // CTAP rejects largeBlobKey for a credential that is not discoverable
+      if (!isResidentKey(ctap, options)) {
+        if (REQUIRED.equals(inputs.support)) {
+          throw new ExtensionNotSupportedException(
+              "Large blob storage requires a discoverable credential");
+        }
+        return new RegistrationProcessor(
+            (attestationObject, pinToken) ->
+                serializationType ->
+                    Collections.singletonMap(
+                        LARGE_BLOB, Collections.singletonMap(SUPPORTED, false)));
+      }
       return new RegistrationProcessor(
           pinToken -> Collections.singletonMap(LARGE_BLOB_KEY, true),
           (attestationObject, pinToken) ->
@@ -137,6 +151,16 @@ public class LargeBlobExtension extends Extension {
                           SUPPORTED, attestationObject.getLargeBlobKey() != null)));
     }
     return null;
+  }
+
+  /** Resolves the resident key requirement the same way the client does for makeCredential. */
+  private static boolean isResidentKey(
+      Ctap2Session ctap, PublicKeyCredentialCreationOptions options) {
+    AuthenticatorSelectionCriteria selection = options.getAuthenticatorSelection();
+    String residentKey = selection != null ? selection.getResidentKey() : null;
+    return ResidentKeyRequirement.REQUIRED.equals(residentKey)
+        || (ResidentKeyRequirement.PREFERRED.equals(residentKey)
+            && Boolean.TRUE.equals(ctap.getCachedInfo().getOptions().get("rk")));
   }
 
   @Nullable

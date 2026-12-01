@@ -68,6 +68,9 @@
           check-only request fails with OTHER_ERROR instead of an IOException
   - fido: Cose.getPublicKey() rejects a COSE key whose curve does not match its
           algorithm, such as Ed448 with the Ed25519 curve
+  - fido: the largeBlob extension no longer requests largeBlobKey for a non-discoverable
+          credential, which authenticators reject; "preferred" reports supported: false
+          and "required" fails with ExtensionNotSupportedException
   - build: updated dependencies, GitHub Actions and the Gradle wrapper (9.9.2)
 * Version 3.3.0 (released 2026-10-29)
  ** new:
