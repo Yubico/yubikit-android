@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
@@ -122,6 +123,28 @@ class FidoMessageBridgeTest {
         // A binary message has no promiseUuid
         assertFalse(reply(WebMessageCompat(byteArrayOf(1)), isMainFrame = false).has("promiseUuid"))
         verifyFidoClientNotCalled()
+    }
+
+    @Test
+    fun `oversized message is rejected before parsing`() {
+        val padding = "x".repeat(FidoMessageBridge.MAX_MESSAGE_LENGTH)
+        // Same layout as fido.js: method and promiseUuid first
+        val uuid = "0b9e5c3a-3f1d-4c52-9a8e-2f6d7c1b4e90"
+        val oversized = "{\"method\":\"create\",\"promiseUuid\":\"$uuid\",\"options\":\"$padding\"}"
+        val reply = reply(WebMessageCompat(oversized))
+        assertEquals("Request is too large", reply.getString("message"))
+        assertEquals(uuid, reply.getString("promiseUuid"))
+        verifyFidoClientNotCalled()
+    }
+
+    @Test
+    fun `injected script applies the bridge's message length limit`() {
+        val script = FidoMessageBridge.script()
+        assertTrue(
+            script.contains(
+                "var __fido_max_message_length__ = ${FidoMessageBridge.MAX_MESSAGE_LENGTH}\n",
+            ),
+        )
     }
 
     @Test

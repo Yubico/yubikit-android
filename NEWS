@@ -79,6 +79,12 @@
           KEY_UNSIGNED_EXTENSION_OUTPUTS are deprecated
   - fido-ui: the WebView bridge checks the frame, origin and message type before
              reading a message, so an ArrayBuffer message no longer crashes the app
+  - fido-ui: requests longer than 64K chars are rejected with NotAllowedError: by the
+             injected script before sending, by the WebView bridge before parsing, and
+             by FidoClient makeCredential() and getAssertion(), which return a
+             WebAuthnClientException; a FIDO request whose activity cannot be started
+             returns the error instead of failing every later request with
+             "A FIDO request is already in progress"
   - build: updated dependencies, GitHub Actions and the Gradle wrapper (9.9.2)
 * Version 3.3.0 (released 2026-10-29)
  ** new:

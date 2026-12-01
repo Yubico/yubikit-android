@@ -53,6 +53,32 @@ internal class FidoMessageBridge(
         /** The JS-accessible object name registered with [WebViewCompat.addWebMessageListener]. */
         const val JS_BRIDGE_NAME = "__ykfido__"
 
+        /**
+         * Maximum length of a request, in chars, for WebView messages here and for the request
+         * string in FidoClientImpl. The request is passed to the FIDO activity in an Intent, which
+         * must fit in the 1 MB Binder transaction buffer: 64K chars is 128 KB in a Parcel, and well
+         * above the size of real WebAuthn requests. A message under the limit can grow up to about
+         * twice its length when its options are re-serialized (org.json writes `/` as `\/`);
+         * FidoClientImpl then rejects it.
+         */
+        internal const val MAX_MESSAGE_LENGTH = 64 * 1024
+
+        /** Replaced with [MAX_MESSAGE_LENGTH] in js/fido.js, which applies the same limit. */
+        private const val MAX_MESSAGE_LENGTH_PLACEHOLDER = "MAX_MESSAGE_LENGTH"
+
+        /**
+         * fido.js serializes method and promiseUuid first, so the uuid of an oversized message can
+         * be read from its start without parsing it.
+         */
+        private val REQUEST_PREFIX =
+            Regex("^\\{\"$KEY_METHOD\":\"[a-z]+\",\"$KEY_PROMISE_UUID\":\"([0-9a-f-]{36})\"")
+        private const val REQUEST_PREFIX_LENGTH = 128
+
+        /** The script to inject, with the bridge name and message length limit filled in. */
+        internal fun script(): String = FidoJs.CODE
+            .replace(FidoJs.BRIDGE_PLACEHOLDER, JS_BRIDGE_NAME)
+            .replace(MAX_MESSAGE_LENGTH_PLACEHOLDER, MAX_MESSAGE_LENGTH.toString())
+
         // JSON protocol keys — shared contract with fido.js
         private const val KEY_METHOD = "method"
         private const val KEY_PROMISE_UUID = "promiseUuid"
@@ -168,6 +194,14 @@ internal class FidoMessageBridge(
             return
         }
 
+        if (data.length > MAX_MESSAGE_LENGTH) {
+            logger.warn("Rejected WebMessage of {} chars", data.length)
+            replyProxy.postMessage(
+                errorResponseJson(promiseUuid = requestUuid(message), message = "Request is too large"),
+            )
+            return
+        }
+
         val json =
             try {
                 JSONObject(data)
@@ -268,6 +302,9 @@ internal class FidoMessageBridge(
             return null
         }
         val data = message.data ?: return null
+        if (data.length > MAX_MESSAGE_LENGTH) {
+            return REQUEST_PREFIX.find(data.take(REQUEST_PREFIX_LENGTH))?.groupValues?.get(1)
+        }
         return try {
             JSONObject(data).optString(KEY_PROMISE_UUID, "").ifEmpty { null }
         } catch (_: Exception) {
