@@ -61,6 +61,12 @@ public class FidoProtocolTest {
     private final Deque<byte[]> toHost = new ArrayDeque<>();
     private final int initReplyLength;
 
+    /** CTAPHID_INIT replies for another nonce and channel, sent before the reply to the host. */
+    int foreignInitReplies;
+
+    /** The length of those replies, truncated when shorter than 17. */
+    int foreignInitReplyLength = 17;
+
     Authenticator() {
       this(17);
     }
@@ -81,6 +87,13 @@ public class FidoProtocolTest {
         ByteBuffer reply = ByteBuffer.allocate(17);
         reply.put(nonce).putInt(CHANNEL).put((byte) 2).put((byte) 5).put((byte) 8).put((byte) 0);
         reply.put((byte) 0x04);
+        for (int i = 0; i < foreignInitReplies; i++) {
+          byte[] foreign = reply.array().clone();
+          foreign[0] ^= (byte) 0xff;
+          foreign[8] ^= (byte) 0xff;
+          queue(
+              0xffffffff, (byte) 0x86, Arrays.copyOf(foreign, foreignInitReplyLength), seq -> seq);
+        }
         queue(
             0xffffffff,
             (byte) 0x86,
@@ -358,6 +371,38 @@ public class FidoProtocolTest {
   public void testShortInitResponseIsRejected() {
     IOException error = Assert.assertThrows(IOException.class, () -> open(new Authenticator(16)));
     Assert.assertEquals("CTAPHID_INIT response is too short", error.getMessage());
+  }
+
+  @Test
+  public void testInitResponsesForAnotherNonceAreSkipped() throws IOException {
+    Authenticator authenticator = new Authenticator();
+    authenticator.foreignInitReplies = 8;
+    FidoProtocol protocol = open(authenticator);
+    authenticator.queue(pattern(10));
+
+    Assert.assertArrayEquals(
+        pattern(10), protocol.sendAndReceive(CTAPHID_CBOR, new byte[] {0x04}, null));
+    Assert.assertEquals(CHANNEL, ByteBuffer.wrap(authenticator.sent.get(1)).getInt());
+  }
+
+  @Test
+  public void testTruncatedInitResponseForAnotherNonceIsSkipped() throws IOException {
+    Authenticator authenticator = new Authenticator();
+    authenticator.foreignInitReplies = 1;
+    authenticator.foreignInitReplyLength = 8;
+    open(authenticator);
+
+    authenticator.foreignInitReplyLength = 7;
+    IOException error = Assert.assertThrows(IOException.class, () -> open(authenticator));
+    Assert.assertEquals("CTAPHID_INIT response is too short", error.getMessage());
+  }
+
+  @Test
+  public void testTooManyInitResponsesForAnotherNonceAreRejected() {
+    Authenticator authenticator = new Authenticator();
+    authenticator.foreignInitReplies = 9;
+    IOException error = Assert.assertThrows(IOException.class, () -> open(authenticator));
+    Assert.assertEquals("No CTAPHID_INIT response with the sent nonce", error.getMessage());
   }
 
   @Test

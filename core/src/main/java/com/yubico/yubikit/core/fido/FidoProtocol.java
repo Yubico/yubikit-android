@@ -57,6 +57,12 @@ public class FidoProtocol implements Closeable {
   private static final int INIT_RESPONSE_LENGTH = 17;
 
   /**
+   * CTAPHID_INIT responses for other nonces to skip, from other applications initializing on the
+   * broadcast channel at the same time, before giving up.
+   */
+  private static final int MAX_FOREIGN_INIT_RESPONSES = 8;
+
+  /**
    * Protocol capabilities
    *
    * @see <a
@@ -95,14 +101,26 @@ public class FidoProtocol implements Closeable {
     byte[] nonce = RandomUtils.getRandomBytes(8);
 
     channelId = 0xffffffff;
-    ByteBuffer buffer = ByteBuffer.wrap(sendAndReceive(CTAPHID_INIT, nonce, null));
-    if (buffer.remaining() < INIT_RESPONSE_LENGTH) {
-      throw new IOException("CTAPHID_INIT response is too short");
-    }
+    send(CTAPHID_INIT, nonce);
     byte[] responseNonce = new byte[nonce.length];
-    buffer.get(responseNonce);
-    if (!MessageDigest.isEqual(nonce, responseNonce)) {
-      throw new IOException("Got wrong nonce!");
+    ByteBuffer buffer;
+    for (int foreignResponses = 0; ; foreignResponses++) {
+      buffer = ByteBuffer.wrap(receive(CTAPHID_INIT, defaultState));
+      // Without a whole nonce the response cannot be told apart from our own
+      if (buffer.remaining() < nonce.length) {
+        throw new IOException("CTAPHID_INIT response is too short");
+      }
+      buffer.get(responseNonce);
+      if (MessageDigest.isEqual(nonce, responseNonce)) {
+        break;
+      }
+      if (foreignResponses == MAX_FOREIGN_INIT_RESPONSES) {
+        throw new IOException("No CTAPHID_INIT response with the sent nonce");
+      }
+      logger.debug("Ignoring CTAPHID_INIT response for another nonce");
+    }
+    if (buffer.remaining() < INIT_RESPONSE_LENGTH - nonce.length) {
+      throw new IOException("CTAPHID_INIT response is too short");
     }
 
     channelId = buffer.getInt();
@@ -125,6 +143,11 @@ public class FidoProtocol implements Closeable {
               payload.length, MAX_MESSAGE_LENGTH));
     }
 
+    send(cmd, payload);
+    return receive(cmd, state);
+  }
+
+  private void send(byte cmd, byte[] payload) throws IOException {
     ByteBuffer toSend = ByteBuffer.wrap(payload);
     byte[] buffer = new byte[FidoConnection.PACKET_SIZE];
     ByteBuffer packet = ByteBuffer.wrap(buffer);
@@ -142,9 +165,12 @@ public class FidoProtocol implements Closeable {
       packet.clear();
       packet.putInt(channelId).put((byte) (seq++ & SEQUENCE_MASK));
     } while (toSend.hasRemaining());
+  }
 
-    // Read response
-    seq = 0;
+  private byte[] receive(byte cmd, CommandState state) throws IOException {
+    byte[] buffer = new byte[FidoConnection.PACKET_SIZE];
+    ByteBuffer packet = ByteBuffer.wrap(buffer);
+    int seq = 0;
     ByteBuffer response = null;
     do {
       packet.clear();
