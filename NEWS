@@ -63,6 +63,9 @@
   - fido: large blobs are encrypted and decrypted with a single Cipher.doFinal() call;
           with JCA providers that return output from update(), such as SunJCE, blobs of
           16 bytes or more were written truncated
+  - piv: the NONEwithECDSA, Ed25519, ML-DSA and RSA signatures of PivProvider start a
+         new message after sign(), also when signing fails, as JCA requires; before, the
+         prehashed and ML-DSA signatures included all earlier messages
   - build: updated dependencies, GitHub Actions and the Gradle wrapper (9.9.2)
 * Version 3.3.0 (released 2026-10-29)
  ** new:
