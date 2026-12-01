@@ -77,6 +77,8 @@
           but are still returned by getLargeBlobKey(), getEnterpriseAttestation() and
           getUnsignedExtensionOutputs(). KEY_LARGE_BLOB_KEY, KEY_EP_ATT and
           KEY_UNSIGNED_EXTENSION_OUTPUTS are deprecated
+  - fido-ui: the WebView bridge checks the frame, origin and message type before
+             reading a message, so an ArrayBuffer message no longer crashes the app
   - build: updated dependencies, GitHub Actions and the Gradle wrapper (9.9.2)
 * Version 3.3.0 (released 2026-10-29)
  ** new:

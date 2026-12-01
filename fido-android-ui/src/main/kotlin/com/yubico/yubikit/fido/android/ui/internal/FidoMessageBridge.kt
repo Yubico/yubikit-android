@@ -98,24 +98,30 @@ internal class FidoMessageBridge(
         isMainFrame: Boolean,
         replyProxy: JavaScriptReplyProxy,
     ) {
-        val data = message.data
+        // Any frame can post to the bridge; a failure must not reach the WebView
+        try {
+            handleMessage(message, sourceOrigin, isMainFrame, replyProxy)
+        } catch (t: Throwable) {
+            logger.error("Failed to handle WebMessage", t)
+        }
+    }
 
-        // Best-effort parse so that early-rejection paths can echo back
-        // the promiseUuid and let the JS side reject the pending Promise.
-        val json =
-            try {
-                if (!data.isNullOrEmpty()) JSONObject(data) else null
-            } catch (_: Exception) {
-                null
-            }
-        val earlyUuid = json?.optString(KEY_PROMISE_UUID, "")?.ifEmpty { null }
-
+    /**
+     * Frame and origin are checked before the payload is parsed; their rejections echo back the
+     * promiseUuid of a string message, see [requestUuid].
+     */
+    private fun handleMessage(
+        message: WebMessageCompat,
+        sourceOrigin: Uri,
+        isMainFrame: Boolean,
+        replyProxy: JavaScriptReplyProxy,
+    ) {
         // Reject sub-frame requests — only the top-level page may use the bridge
         if (!isMainFrame) {
             logger.warn("Rejected FIDO request from sub-frame")
             replyProxy.postMessage(
                 errorResponseJson(
-                    promiseUuid = earlyUuid,
+                    promiseUuid = requestUuid(message),
                     message = "WebAuthn is not supported in sub-frames",
                 ),
             )
@@ -128,7 +134,7 @@ internal class FidoMessageBridge(
             logger.warn("Rejected FIDO request from non-HTTPS origin (scheme: {})", scheme)
             replyProxy.postMessage(
                 errorResponseJson(
-                    promiseUuid = earlyUuid,
+                    promiseUuid = requestUuid(message),
                     message = "WebAuthn requires an HTTPS origin",
                 ),
             )
@@ -140,18 +146,34 @@ internal class FidoMessageBridge(
             logger.warn("Rejected FIDO request with missing host")
             replyProxy.postMessage(
                 errorResponseJson(
-                    promiseUuid = earlyUuid,
+                    promiseUuid = requestUuid(message),
                     message = "WebAuthn requires an origin with a valid host",
                 ),
             )
             return
         }
 
+        // getData() throws for ArrayBuffer messages
+        if (message.type != WebMessageCompat.TYPE_STRING) {
+            logger.warn("Rejected non-string WebMessage")
+            replyProxy.postMessage(
+                errorResponseJson(promiseUuid = null, message = "Invalid message format"),
+            )
+            return
+        }
+
+        val data = message.data
         if (data.isNullOrEmpty()) {
             logger.warn("Received empty WebMessage, ignoring")
             return
         }
 
+        val json =
+            try {
+                JSONObject(data)
+            } catch (_: Exception) {
+                null
+            }
         if (json == null) {
             logger.warn("Failed to parse WebMessage JSON")
             replyProxy.postMessage(
@@ -161,7 +183,7 @@ internal class FidoMessageBridge(
         }
 
         val method = json.optString(KEY_METHOD, "")
-        val promiseUuid = earlyUuid ?: ""
+        val promiseUuid = json.optString(KEY_PROMISE_UUID, "")
         val options = json.optString(KEY_OPTIONS, "")
 
         if (method.isEmpty() || promiseUuid.isEmpty() || options.isEmpty()) {
@@ -233,6 +255,23 @@ internal class FidoMessageBridge(
                     ),
                 )
             }
+        }
+    }
+
+    /**
+     * The promiseUuid of a rejected string message, so that the reply rejects the sender's pending
+     * promise instead of leaving it unsettled. A reply only reaches the frame that sent the message.
+     * Null for non-string messages, which carry no promiseUuid.
+     */
+    private fun requestUuid(message: WebMessageCompat): String? {
+        if (message.type != WebMessageCompat.TYPE_STRING) {
+            return null
+        }
+        val data = message.data ?: return null
+        return try {
+            JSONObject(data).optString(KEY_PROMISE_UUID, "").ifEmpty { null }
+        } catch (_: Exception) {
+            null
         }
     }
 
