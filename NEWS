@@ -71,6 +71,12 @@
           not read back with period 15; a credential id with a period too large for an
           int is read as a name with the default period instead of failing
           listCredentials() and calculateCodes() with NumberFormatException
+  - fido: AttestationObject.toBytes(), and so the attestation object returned by
+          makeCredential, contains only fmt, authData and attStmt, as WebAuthn defines
+          it; largeBlobKey, epAtt and unsignedExtensionOutputs are no longer included
+          but are still returned by getLargeBlobKey(), getEnterpriseAttestation() and
+          getUnsignedExtensionOutputs(). KEY_LARGE_BLOB_KEY, KEY_EP_ATT and
+          KEY_UNSIGNED_EXTENSION_OUTPUTS are deprecated
   - build: updated dependencies, GitHub Actions and the Gradle wrapper (9.9.2)
 * Version 3.3.0 (released 2026-10-29)
  ** new:
