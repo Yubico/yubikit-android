@@ -66,6 +66,11 @@
   - piv: the NONEwithECDSA, Ed25519, ML-DSA and RSA signatures of PivProvider start a
          new message after sign(), also when signing fails, as JCA requires; before, the
          prehashed and ML-DSA signatures included all earlier messages
+  - oath: a TOTP credential whose issuer or name starts with digits and a slash, such
+          as "15/x", is stored with its period even when it is the default 30, so it is
+          not read back with period 15; a credential id with a period too large for an
+          int is read as a name with the default period instead of failing
+          listCredentials() and calculateCodes() with NumberFormatException
   - build: updated dependencies, GitHub Actions and the Gradle wrapper (9.9.2)
 * Version 3.3.0 (released 2026-10-29)
  ** new:
