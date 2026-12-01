@@ -346,6 +346,22 @@ public class PivSessionTest {
         () -> PivSession.parsePublicKeyFromDevice(KeyType.MLDSA44, new byte[0]));
   }
 
+  /** Unknown TLVs next to the public key are skipped, up to 16 TLVs in total. */
+  @Test
+  public void rejectsDevicePublicKeyWithTooManyTlvs() {
+    List<Tlv> tlvs = new ArrayList<>();
+    tlvs.add(new Tlv(0x86, new byte[32]));
+    while (tlvs.size() < 16) {
+      tlvs.add(new Tlv(0x90, new byte[0]));
+    }
+    Assert.assertNotNull(
+        PivSession.parsePublicKeyFromDevice(KeyType.ED25519, Tlvs.encodeList(tlvs)));
+    tlvs.add(new Tlv(0x90, new byte[0]));
+    Assert.assertThrows(
+        IllegalArgumentException.class,
+        () -> PivSession.parsePublicKeyFromDevice(KeyType.ED25519, Tlvs.encodeList(tlvs)));
+  }
+
   @Test
   public void rejectsMalformedGeneratedKey() throws Exception {
     byte[][] responses = {

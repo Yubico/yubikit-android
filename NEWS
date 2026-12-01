@@ -8,6 +8,8 @@
           authenticators that report their attestation formats
   - management: ManagementSession.readStorageInfo() returns the storage information
                 reported by the YubiKey (firmware 6.0.0+, SmartCard connection only)
+  - core: Tlvs.findValues() reads the values of selected tags from TLV data, skipping
+          the others, with a limit on the number of TLVs
  ** fixes & improvements:
   - core: over USB, the CTAPHID keepalive status and error code are read from the
           data byte instead of the length field, so a key waiting for touch is reported
@@ -71,6 +73,8 @@
   - fido: the largeBlob extension no longer requests largeBlobKey for a non-discoverable
           credential, which authenticators reject; "preferred" reports supported: false
           and "required" fails with ExtensionNotSupportedException
+  - piv: a public key reported by the YubiKey is rejected when it holds more than 16
+         TLVs or repeats the key's tag
   - build: updated dependencies, GitHub Actions and the Gradle wrapper (9.9.2)
 * Version 3.3.0 (released 2026-10-29)
  ** new:
