@@ -441,6 +441,14 @@ public class YubiOtpSession extends ApplicationSession<YubiOtpSession> {
    * <p>This functionality requires support for {@link #FEATURE_CHALLENGE_RESPONSE}, available on
    * YubiKey 2.2 or later.
    *
+   * <p>Bytes after the first 64 are ignored without error, so challenges that share their first 64
+   * bytes get the same response. A shorter challenge is padded to 64 bytes with 0x00, or with 0x01
+   * if it ends in 0x00, so that a slot configured for variable length challenges can strip the
+   * padding. It gets the same response as the padded challenge: the one-byte challenge {@code 0xAB}
+   * and {@code 0xAB} followed by 63 zero bytes are equivalent. Callers must enforce their own
+   * challenge length. Protocols with variable length or structured messages should hash the
+   * complete message to a fixed-size challenge on both sides.
+   *
    * @param slot the slot on YubiKey that configured with challenge response secret
    * @param challenge generated challenge that will be sent; only the first 64 bytes are used
    * @param state if false, the command will be aborted in case the credential requires user touch

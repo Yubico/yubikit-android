@@ -16,6 +16,10 @@
 
 package com.yubico.yubikit.core.fido;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.yubico.yubikit.core.application.CommandState;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -28,6 +32,7 @@ import java.util.List;
 import java.util.function.IntUnaryOperator;
 import org.junit.Assert;
 import org.junit.Test;
+import org.slf4j.LoggerFactory;
 
 /**
  * CTAPHID message framing in {@link FidoProtocol}, against a scripted authenticator.
@@ -56,6 +61,20 @@ public class FidoProtocolTest {
     private final Deque<byte[]> toHost = new ArrayDeque<>();
     private final int initReplyLength;
 
+    /** CTAPHID_INIT replies for another nonce and channel, sent before the reply to the host. */
+    int foreignInitReplies;
+
+    /** The length of those replies, truncated when shorter than 17. */
+    int foreignInitReplyLength = 17;
+
+    /** Runs each time the host reads a packet. */
+    Runnable onReceive = () -> {};
+
+    /** The CTAPHID_CANCEL, counted from 1, answered with a CTAP2 KEEPALIVE_CANCEL response. */
+    int answeredCancel;
+
+    private int cancels;
+
     Authenticator() {
       this(17);
     }
@@ -67,6 +86,9 @@ public class FidoProtocolTest {
     @Override
     public void send(byte[] packet) {
       sent.add(packet.clone());
+      if (packet[4] == FidoProtocol.CTAPHID_CANCEL && ++cancels == answeredCancel) {
+        queue(new byte[] {0x2d});
+      }
       ByteBuffer buffer = ByteBuffer.wrap(packet);
       if (buffer.getInt() == 0xffffffff && buffer.get() == (byte) 0x86) {
         // CTAPHID_INIT: echo the nonce, then channel, protocol, version and capabilities.
@@ -76,6 +98,13 @@ public class FidoProtocolTest {
         ByteBuffer reply = ByteBuffer.allocate(17);
         reply.put(nonce).putInt(CHANNEL).put((byte) 2).put((byte) 5).put((byte) 8).put((byte) 0);
         reply.put((byte) 0x04);
+        for (int i = 0; i < foreignInitReplies; i++) {
+          byte[] foreign = reply.array().clone();
+          foreign[0] ^= (byte) 0xff;
+          foreign[8] ^= (byte) 0xff;
+          queue(
+              0xffffffff, (byte) 0x86, Arrays.copyOf(foreign, foreignInitReplyLength), seq -> seq);
+        }
         queue(
             0xffffffff,
             (byte) 0x86,
@@ -86,6 +115,7 @@ public class FidoProtocolTest {
 
     @Override
     public void receive(byte[] packet) throws IOException {
+      onReceive.run();
       byte[] next = toHost.poll();
       if (next == null) {
         throw new IOException("Authenticator has nothing more to send");
@@ -321,9 +351,181 @@ public class FidoProtocolTest {
   }
 
   @Test
+  public void testPacketsForOtherChannelsAreNotTraced() throws IOException {
+    Authenticator authenticator = new Authenticator();
+    FidoProtocol protocol = open(authenticator);
+    authenticator.queue(0x0a0b0c0d, CTAPHID_CBOR, pattern(100), seq -> seq);
+    authenticator.queue(pattern(10));
+    Logger logger = (Logger) LoggerFactory.getLogger(FidoProtocol.class);
+    Level level = logger.getLevel();
+    ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    logger.setLevel(Level.TRACE);
+    try {
+      protocol.sendAndReceive(CTAPHID_CBOR, new byte[] {0x04}, null);
+    } finally {
+      logger.setLevel(level);
+      logger.detachAppender(appender);
+    }
+
+    List<String> received = new ArrayList<>();
+    for (ILoggingEvent event : appender.list) {
+      if (event.getLevel() == Level.TRACE && event.getMessage().startsWith("Received")) {
+        received.add(event.getFormattedMessage());
+      }
+    }
+    Assert.assertEquals(1, received.size());
+    Assert.assertTrue(received.get(0), received.get(0).contains(": 01 02 03 04 "));
+  }
+
+  @Test
   public void testShortInitResponseIsRejected() {
     IOException error = Assert.assertThrows(IOException.class, () -> open(new Authenticator(16)));
     Assert.assertEquals("CTAPHID_INIT response is too short", error.getMessage());
+  }
+
+  @Test
+  public void testInitResponsesForAnotherNonceAreSkipped() throws IOException {
+    Authenticator authenticator = new Authenticator();
+    authenticator.foreignInitReplies = 8;
+    FidoProtocol protocol = open(authenticator);
+    authenticator.queue(pattern(10));
+
+    Assert.assertArrayEquals(
+        pattern(10), protocol.sendAndReceive(CTAPHID_CBOR, new byte[] {0x04}, null));
+    Assert.assertEquals(CHANNEL, ByteBuffer.wrap(authenticator.sent.get(1)).getInt());
+  }
+
+  @Test
+  public void testTruncatedInitResponseForAnotherNonceIsSkipped() throws IOException {
+    Authenticator authenticator = new Authenticator();
+    authenticator.foreignInitReplies = 1;
+    authenticator.foreignInitReplyLength = 8;
+    open(authenticator);
+
+    authenticator.foreignInitReplyLength = 7;
+    IOException error = Assert.assertThrows(IOException.class, () -> open(authenticator));
+    Assert.assertEquals("CTAPHID_INIT response is too short", error.getMessage());
+  }
+
+  @Test
+  public void testTooManyInitResponsesForAnotherNonceAreRejected() {
+    Authenticator authenticator = new Authenticator();
+    authenticator.foreignInitReplies = 9;
+    IOException error = Assert.assertThrows(IOException.class, () -> open(authenticator));
+    Assert.assertEquals("No CTAPHID_INIT response with the sent nonce", error.getMessage());
+  }
+
+  @Test
+  public void testOtherChannelsDoNotResendCancel() throws IOException {
+    Authenticator authenticator = new Authenticator();
+    FidoProtocol protocol = open(authenticator);
+    CommandState state = new CommandState();
+    authenticator.onReceive = state::cancel;
+    authenticator.queue(0x0a0b0c0d, CTAPHID_CBOR, pattern(10), seq -> seq);
+    authenticator.queue(0x0a0b0c0d, CTAPHID_CBOR, pattern(10), seq -> seq);
+    authenticator.queue(pattern(100));
+
+    Assert.assertArrayEquals(
+        pattern(100), protocol.sendAndReceive(CTAPHID_CBOR, new byte[] {0x04}, state));
+    Assert.assertEquals(1, authenticator.cancels);
+  }
+
+  /** A key can ignore a CANCEL sent right after the request; a KEEPALIVE shows it did. */
+  @Test
+  public void testCancelIsResentOnKeepAlive() throws IOException {
+    Authenticator authenticator = new Authenticator();
+    FidoProtocol protocol = open(authenticator);
+    authenticator.answeredCancel = 2;
+    authenticator.queue(
+        CHANNEL,
+        FidoProtocol.CTAPHID_KEEPALIVE,
+        new byte[] {CommandState.STATUS_UPNEEDED},
+        seq -> seq);
+
+    Assert.assertArrayEquals(new byte[] {0x2d}, sendCancelled(protocol));
+    Assert.assertEquals(2, authenticator.cancels);
+  }
+
+  /** Opens a protocol whose clock advances by the given part of the cancel timeout per read. */
+  private static FidoProtocol openWithClock(Authenticator authenticator, int timeoutFraction)
+      throws IOException {
+    long[] clock = {0};
+    FidoProtocol protocol =
+        new FidoProtocol(authenticator) {
+          @Override
+          long nanoTime() {
+            return clock[0];
+          }
+        };
+    authenticator.onReceive = () -> clock[0] += FidoProtocol.CANCEL_TIMEOUT_NANOS / timeoutFraction;
+    return protocol;
+  }
+
+  private static byte[] sendCancelled(FidoProtocol protocol) throws IOException {
+    CommandState state = new CommandState();
+    state.cancel();
+    return protocol.sendAndReceive(CTAPHID_CBOR, new byte[] {0x04}, state);
+  }
+
+  private static void assertCancelTimesOut(FidoProtocol protocol) {
+    IOException error = Assert.assertThrows(IOException.class, () -> sendCancelled(protocol));
+    Assert.assertEquals(
+        "Command cancelled, but the response did not complete after CTAPHID_CANCEL",
+        error.getMessage());
+  }
+
+  private static void queueForeignPackets(Authenticator authenticator) {
+    for (int i = 0; i < 100; i++) {
+      authenticator.queue(0x0a0b0c0d, CTAPHID_CBOR, pattern(10), seq -> seq);
+    }
+  }
+
+  @Test
+  public void testCancelGivesUpWithoutResponse() throws IOException {
+    Authenticator authenticator = new Authenticator();
+    FidoProtocol protocol = openWithClock(authenticator, 4);
+    queueForeignPackets(authenticator);
+    assertCancelTimesOut(protocol);
+    Assert.assertEquals(1, authenticator.cancels);
+  }
+
+  @Test
+  public void testCancelGivesUpWhenResponseStops() throws IOException {
+    Authenticator authenticator = new Authenticator();
+    FidoProtocol protocol = openWithClock(authenticator, 4);
+    authenticator.queue(pattern(200));
+    while (authenticator.toHost.size() > 1) {
+      authenticator.toHost.pollLast();
+    }
+    queueForeignPackets(authenticator);
+    assertCancelTimesOut(protocol);
+  }
+
+  @Test
+  public void testCancelKeepAlivesDoNotExtendTheWait() throws IOException {
+    Authenticator authenticator = new Authenticator();
+    FidoProtocol protocol = openWithClock(authenticator, 4);
+    for (int i = 0; i < 100; i++) {
+      authenticator.queue(
+          CHANNEL,
+          FidoProtocol.CTAPHID_KEEPALIVE,
+          new byte[] {CommandState.STATUS_PROCESSING},
+          seq -> seq);
+    }
+    assertCancelTimesOut(protocol);
+    // The first CANCEL, then one for each KEEPALIVE read except the last, which timed out
+    Assert.assertEquals(100 - authenticator.toHost.size(), authenticator.cancels);
+  }
+
+  /** Each packet arrives within the timeout of the one before, the whole response does not. */
+  @Test
+  public void testCancelledResponseThatKeepsArrivingCompletes() throws IOException {
+    Authenticator authenticator = new Authenticator();
+    FidoProtocol protocol = openWithClock(authenticator, 2);
+    authenticator.queue(pattern(200));
+    Assert.assertArrayEquals(pattern(200), sendCancelled(protocol));
   }
 
   @Test

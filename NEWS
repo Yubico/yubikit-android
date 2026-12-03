@@ -8,6 +8,8 @@
           authenticators that report their attestation formats
   - management: ManagementSession.readStorageInfo() returns the storage information
                 reported by the YubiKey (firmware 6.0.0+, SmartCard connection only)
+  - core: Tlvs.findValues() reads the values of selected tags from TLV data, skipping
+          the others, with a limit on the number of TLVs
  ** fixes & improvements:
   - core: over USB, the CTAPHID keepalive status and error code are read from the
           data byte instead of the length field, so a key waiting for touch is reported
@@ -60,6 +62,27 @@
   - fido: makeCredential fails with BadResponseException (over CTAP1, an IOException
           caused by it) when the authenticator returns a malformed credential public key,
           instead of an unchecked exception
+  - fido: over CTAP1, a key handle the authenticator does not recognize no longer aborts
+          getAssertion or makeCredential, and key handles longer than 255 bytes are
+          skipped; Ctap1Session.authenticate() rejects them with IllegalArgumentException
+  - fido: over CTAP1, cancelling while makeCredential or getAssertion waits for touch
+          reports TIMEOUT, as over CTAP2, and an authenticator that wrongly accepts a
+          check-only request fails with OTHER_ERROR instead of an IOException
+  - fido: Cose.getPublicKey() rejects a COSE key whose curve does not match its
+          algorithm, such as Ed448 with the Ed25519 curve
+  - fido: the largeBlob extension no longer requests largeBlobKey for a non-discoverable
+          credential, which authenticators reject; "preferred" reports supported: false
+          and "required" fails with ExtensionNotSupportedException
+  - piv: a public key reported by the YubiKey is rejected when it holds more than 16
+         TLVs or repeats the key's tag
+  - core: CTAPHID traces only the packets received on its own channel
+  - core: CTAPHID skips INIT responses for other applications' nonces while connecting,
+          instead of failing with "Got wrong nonce!"
+  - core: a cancelled CTAPHID command sends CTAPHID_CANCEL once, and again for each
+          keepalive from the key, never for other channels' reports; it fails with an
+          IOException when no packet of its response arrives for 5 seconds
+  - oath: calculateCode() fails with an IOException caused by BadResponseException
+          when the response is not valid TLV, instead of an unchecked exception
   - build: updated dependencies, GitHub Actions and the Gradle wrapper (9.9.2)
 * Version 3.3.0 (released 2026-10-29)
  ** new:
