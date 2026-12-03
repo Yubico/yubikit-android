@@ -70,6 +70,11 @@ public class FidoProtocolTest {
     /** Runs each time the host reads a packet. */
     Runnable onReceive = () -> {};
 
+    /** The CTAPHID_CANCEL, counted from 1, answered with a CTAP2 KEEPALIVE_CANCEL response. */
+    int answeredCancel;
+
+    private int cancels;
+
     Authenticator() {
       this(17);
     }
@@ -81,6 +86,9 @@ public class FidoProtocolTest {
     @Override
     public void send(byte[] packet) {
       sent.add(packet.clone());
+      if (packet[4] == FidoProtocol.CTAPHID_CANCEL && ++cancels == answeredCancel) {
+        queue(new byte[] {0x2d});
+      }
       ByteBuffer buffer = ByteBuffer.wrap(packet);
       if (buffer.getInt() == 0xffffffff && buffer.get() == (byte) 0x86) {
         // CTAPHID_INIT: echo the nonce, then channel, protocol, version and capabilities.
@@ -410,29 +418,34 @@ public class FidoProtocolTest {
   }
 
   @Test
-  public void testCancelIsSentOnce() throws IOException {
+  public void testOtherChannelsDoNotResendCancel() throws IOException {
     Authenticator authenticator = new Authenticator();
     FidoProtocol protocol = open(authenticator);
     CommandState state = new CommandState();
     authenticator.onReceive = state::cancel;
     authenticator.queue(0x0a0b0c0d, CTAPHID_CBOR, pattern(10), seq -> seq);
-    authenticator.queue(
-        CHANNEL,
-        FidoProtocol.CTAPHID_KEEPALIVE,
-        new byte[] {CommandState.STATUS_UPNEEDED},
-        seq -> seq);
     authenticator.queue(0x0a0b0c0d, CTAPHID_CBOR, pattern(10), seq -> seq);
     authenticator.queue(pattern(100));
 
     Assert.assertArrayEquals(
         pattern(100), protocol.sendAndReceive(CTAPHID_CBOR, new byte[] {0x04}, state));
-    int cancels = 0;
-    for (byte[] packet : authenticator.sent) {
-      if (packet[4] == FidoProtocol.CTAPHID_CANCEL) {
-        cancels++;
-      }
-    }
-    Assert.assertEquals(1, cancels);
+    Assert.assertEquals(1, authenticator.cancels);
+  }
+
+  /** A key can ignore a CANCEL sent right after the request; a KEEPALIVE shows it did. */
+  @Test
+  public void testCancelIsResentOnKeepAlive() throws IOException {
+    Authenticator authenticator = new Authenticator();
+    FidoProtocol protocol = open(authenticator);
+    authenticator.answeredCancel = 2;
+    authenticator.queue(
+        CHANNEL,
+        FidoProtocol.CTAPHID_KEEPALIVE,
+        new byte[] {CommandState.STATUS_UPNEEDED},
+        seq -> seq);
+
+    Assert.assertArrayEquals(new byte[] {0x2d}, sendCancelled(protocol));
+    Assert.assertEquals(2, authenticator.cancels);
   }
 
   /** Opens a protocol whose clock advances by the given part of the cancel timeout per read. */
@@ -475,6 +488,7 @@ public class FidoProtocolTest {
     FidoProtocol protocol = openWithClock(authenticator, 4);
     queueForeignPackets(authenticator);
     assertCancelTimesOut(protocol);
+    Assert.assertEquals(1, authenticator.cancels);
   }
 
   @Test
@@ -501,6 +515,8 @@ public class FidoProtocolTest {
           seq -> seq);
     }
     assertCancelTimesOut(protocol);
+    // The first CANCEL, then one for each KEEPALIVE read except the last, which timed out
+    Assert.assertEquals(100 - authenticator.toHost.size(), authenticator.cancels);
   }
 
   /** Each packet arrives within the timeout of the one before, the whole response does not. */

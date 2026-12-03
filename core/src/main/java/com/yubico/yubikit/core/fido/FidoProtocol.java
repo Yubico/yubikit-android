@@ -182,6 +182,9 @@ public class FidoProtocol implements Closeable {
     // After CTAPHID_CANCEL, the time CANCEL was sent or the last response packet arrived
     long cancelProgressAt = 0;
     boolean cancelSent = false;
+    // A KEEPALIVE after CTAPHID_CANCEL means the key is still processing; a CANCEL sent very
+    // early can be ignored, so send it again
+    boolean resendCancel = false;
     do {
       packet.clear();
       if (cancelSent) {
@@ -189,15 +192,12 @@ public class FidoProtocol implements Closeable {
           throw new IOException(
               "Command cancelled, but the response did not complete after CTAPHID_CANCEL");
         }
-      } else if (state.waitForCancel(0)) {
-        logger.debug("sending CTAP cancel...");
-        Arrays.fill(buffer, (byte) 0);
-        packet.putInt(channelId).put(CTAPHID_CANCEL);
-        connection.send(buffer);
-        if (logger.isTraceEnabled()) {
-          logger.trace("Sent over fido: {}", StringUtils.bytesToHex(buffer));
+        if (resendCancel) {
+          sendCancel(buffer, packet);
+          resendCancel = false;
         }
-        packet.clear();
+      } else if (state.waitForCancel(0)) {
+        sendCancel(buffer, packet);
         cancelSent = true;
         cancelProgressAt = nanoTime();
       }
@@ -222,6 +222,7 @@ public class FidoProtocol implements Closeable {
           if ((packet.getShort() & 0xFFFF) > 0) {
             state.onKeepAliveStatus(packet.get());
           }
+          resendCancel = cancelSent;
           continue;
         } else if (responseCmd == CTAPHID_ERROR) {
           byte error = (packet.getShort() & 0xFFFF) > 0 ? packet.get() : ERR_OTHER;
@@ -247,6 +248,17 @@ public class FidoProtocol implements Closeable {
     } while (response == null || response.hasRemaining());
 
     return response.array();
+  }
+
+  private void sendCancel(byte[] buffer, ByteBuffer packet) throws IOException {
+    logger.debug("sending CTAP cancel...");
+    Arrays.fill(buffer, (byte) 0);
+    packet.putInt(channelId).put(CTAPHID_CANCEL);
+    connection.send(buffer);
+    if (logger.isTraceEnabled()) {
+      logger.trace("Sent over fido: {}", StringUtils.bytesToHex(buffer));
+    }
+    packet.clear();
   }
 
   /** Returns the current time for the cancel timeout, see {@link System#nanoTime()}. */
