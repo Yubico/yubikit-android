@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 Yubico.
+ * Copyright (C) 2024-2026 Yubico.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -27,6 +27,7 @@ import com.yubico.yubikit.fido.webauthn.PublicKeyCredential;
 import com.yubico.yubikit.fido.webauthn.SerializationType;
 import java.util.Collections;
 import java.util.Map;
+import java.util.Random;
 import org.jspecify.annotations.Nullable;
 import org.junit.Assert;
 import org.junit.Assume;
@@ -54,6 +55,9 @@ public class LargeBlobExtensionTests {
   private void runTest(FidoTestState state) throws Throwable {
     final byte[] data1 = Codec.fromHex("112211221122112211221122112211");
     final byte[] data2 = Codec.fromHex("990099009900990099009900990099");
+    // Random data does not compress, so the encrypted blob spans several AES blocks
+    final byte[] data3 = new byte[64];
+    new Random(1).nextBytes(data3);
 
     // no output when no input
     state.withCtap2(
@@ -99,6 +103,10 @@ public class LargeBlobExtensionTests {
 
     Assert.assertTrue(writeBlob(state, data1, cred2));
     Assert.assertArrayEquals(data1, readBlob(state, cred2));
+    Assert.assertArrayEquals(data2, readBlob(state, cred1));
+
+    Assert.assertTrue(writeBlob(state, data3, cred2));
+    Assert.assertArrayEquals(data3, readBlob(state, cred2));
     Assert.assertArrayEquals(data2, readBlob(state, cred1));
 
     deleteCreds(state, cred1, cred2);
