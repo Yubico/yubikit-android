@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2023-2025 Yubico.
+ * Copyright (C) 2023-2026 Yubico.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -35,8 +35,24 @@ public class AttestationObject {
   public static final String KEY_FORMAT = "fmt";
   public static final String KEY_AUTHENTICATOR_DATA = "authData";
   public static final String KEY_ATTESTATION_STATEMENT = "attStmt";
-  public static final String KEY_EP_ATT = "epAtt";
-  public static final String KEY_LARGE_BLOB_KEY = "largeBlobKey";
+
+  /**
+   * @deprecated epAtt is not a member of a WebAuthn attestation object and is no longer included by
+   *     {@link #toBytes()}.
+   */
+  @Deprecated public static final String KEY_EP_ATT = "epAtt";
+
+  /**
+   * @deprecated largeBlobKey is not a member of a WebAuthn attestation object and is no longer
+   *     included by {@link #toBytes()}.
+   */
+  @Deprecated public static final String KEY_LARGE_BLOB_KEY = "largeBlobKey";
+
+  /**
+   * @deprecated unsignedExtensionOutputs is not a member of a WebAuthn attestation object and is no
+   *     longer included by {@link #toBytes()}.
+   */
+  @Deprecated
   public static final String KEY_UNSIGNED_EXTENSION_OUTPUTS = "unsignedExtensionOutputs";
 
   private final String format;
@@ -85,17 +101,26 @@ public class AttestationObject {
     return attestationStatement;
   }
 
+  /** The epAtt value returned by the authenticator; {@link #toBytes()} does not include it. */
   @SuppressWarnings("unused")
   @Nullable
   public Boolean getEnterpriseAttestation() {
     return enterpriseAttestation;
   }
 
+  /**
+   * The largeBlobKey returned by the authenticator, for use by extensions. It is not a member of a
+   * WebAuthn attestation object, so {@link #toBytes()} does not include it.
+   */
   @SuppressWarnings("unused")
   public byte @Nullable [] getLargeBlobKey() {
     return largeBlobKey;
   }
 
+  /**
+   * The unsigned extension outputs returned by the authenticator, for use by extensions; {@link
+   * #toBytes()} does not include them.
+   */
   @Nullable
   public Map<String, ?> getUnsignedExtensionOutputs() {
     return unsignedExtensionOutputs;
@@ -106,16 +131,6 @@ public class AttestationObject {
     attestationObject.put(AttestationObject.KEY_FORMAT, format);
     attestationObject.put(AttestationObject.KEY_AUTHENTICATOR_DATA, authenticatorData.getBytes());
     attestationObject.put(AttestationObject.KEY_ATTESTATION_STATEMENT, attestationStatement);
-    if (enterpriseAttestation != null) {
-      attestationObject.put(AttestationObject.KEY_EP_ATT, enterpriseAttestation);
-    }
-    if (largeBlobKey != null) {
-      attestationObject.put(AttestationObject.KEY_LARGE_BLOB_KEY, largeBlobKey);
-    }
-    if (unsignedExtensionOutputs != null) {
-      attestationObject.put(
-          AttestationObject.KEY_UNSIGNED_EXTENSION_OUTPUTS, unsignedExtensionOutputs);
-    }
     return Cbor.encode(attestationObject);
   }
 

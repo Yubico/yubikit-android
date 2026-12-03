@@ -41,8 +41,10 @@ import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.ECPublicKey;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import org.junit.Test;
 
@@ -152,6 +154,28 @@ public class AttestationConveyanceTest {
       AttestationObject result = AttestationConveyance.apply(original, preference);
       assertEquals("fido-u2f", result.getFormat());
       assertTrue(result.getAttestationStatement().containsKey("x5c"));
+    }
+  }
+
+  /** The encoded attestation object has only the members defined by WebAuthn. */
+  @Test
+  public void onlyWebAuthnMembersAreEncoded() throws Exception {
+    AttestationObject direct = directAttestation();
+    AttestationObject withKey =
+        new AttestationObject(
+            direct.getFormat(),
+            direct.getAuthenticatorData(),
+            direct.getAttestationStatement(),
+            true,
+            new byte[32],
+            Collections.singletonMap("previewSign", Collections.singletonMap(7, new byte[] {1})));
+    for (String preference :
+        new String[] {
+          AttestationConveyancePreference.NONE, AttestationConveyancePreference.DIRECT
+        }) {
+      byte[] encoded = AttestationConveyance.apply(withKey, preference).toBytes();
+      Map<?, ?> decoded = (Map<?, ?>) Cbor.decode(encoded);
+      assertEquals(new HashSet<>(Arrays.asList("fmt", "authData", "attStmt")), decoded.keySet());
     }
   }
 

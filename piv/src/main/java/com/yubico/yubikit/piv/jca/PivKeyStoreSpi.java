@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022-2025 Yubico.
+ * Copyright (C) 2022-2026 Yubico.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -109,7 +109,8 @@ public class PivKeyStoreSpi extends KeyStoreSpi {
       throw new UnrecoverableKeyException(
           "No way to infer KeyType, make sure the matching certificate is stored");
     } catch (ApduException e) {
-      if (e.getSw() == SW.FILE_NOT_FOUND) {
+      // No certificate, or no key in the slot metadata
+      if (e.getSw() == SW.FILE_NOT_FOUND || e.getSw() == SW.REFERENCED_DATA_NOT_FOUND) {
         return null;
       }
       throw new RuntimeException(e);
@@ -165,7 +166,16 @@ public class PivKeyStoreSpi extends KeyStoreSpi {
                         }
                         PrivateKey key;
                         if (session.supports(PivSession.FEATURE_METADATA)) {
-                          SlotMetadata data = session.getSlotMetadata(slot);
+                          SlotMetadata data;
+                          try {
+                            data = session.getSlotMetadata(slot);
+                          } catch (ApduException e) {
+                            if (e.getSw() == SW.REFERENCED_DATA_NOT_FOUND) {
+                              // A certificate without a key, as stored by setEntry
+                              return new KeyStore.TrustedCertificateEntry(certificate);
+                            }
+                            throw e;
+                          }
                           key =
                               PivPrivateKey.from(
                                   data.getPublicKeyValues().toPublicKey(),
@@ -294,6 +304,14 @@ public class PivKeyStoreSpi extends KeyStoreSpi {
     }
   }
 
+  /**
+   * Deletes the private key and the certificate in the slot. Deleting a private key requires
+   * firmware 5.7.0 or later; on older firmware only the certificate is deleted, the private key
+   * remains in the slot and, from firmware 5.3.0, is still returned by {@link #engineGetKey}. It
+   * can then only be replaced, or removed by resetting the PIV application.
+   *
+   * <p>For the attestation slot (F9) only the certificate is deleted, on all firmware.
+   */
   @Override
   public void engineDeleteEntry(String alias) throws KeyStoreException {
     Slot slot = Slot.fromStringAlias(alias);
@@ -304,7 +322,18 @@ public class PivKeyStoreSpi extends KeyStoreSpi {
             queue.add(
                 Result.of(
                     () -> {
-                      result.getValue().deleteCertificate(slot);
+                      PivSession piv = result.getValue();
+                      if (slot != Slot.ATTESTATION && piv.supports(PivSession.FEATURE_MOVE_KEY)) {
+                        try {
+                          piv.deleteKey(slot);
+                        } catch (ApduException e) {
+                          // An empty slot has no key to delete
+                          if (e.getSw() != SW.REFERENCED_DATA_NOT_FOUND) {
+                            throw e;
+                          }
+                        }
+                      }
+                      piv.deleteCertificate(slot);
                       return true;
                     })));
 
