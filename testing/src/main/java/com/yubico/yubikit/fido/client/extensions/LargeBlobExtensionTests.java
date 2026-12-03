@@ -27,7 +27,6 @@ import com.yubico.yubikit.fido.webauthn.PublicKeyCredential;
 import com.yubico.yubikit.fido.webauthn.SerializationType;
 import java.util.Collections;
 import java.util.Map;
-import java.util.Random;
 import org.jspecify.annotations.Nullable;
 import org.junit.Assert;
 import org.junit.Assume;
@@ -56,8 +55,10 @@ public class LargeBlobExtensionTests {
     final byte[] data1 = Codec.fromHex("112211221122112211221122112211");
     final byte[] data2 = Codec.fromHex("990099009900990099009900990099");
     // Random data does not compress, so the encrypted blob spans several AES blocks
-    final byte[] data3 = new byte[64];
-    new Random(1).nextBytes(data3);
+    final byte[] data3 =
+        Codec.fromHex(
+            "73d51abbd89cb8196f0efb6892f94d68fccc2c35f0b84609e5f12c55dd85aba8"
+                + "d5d9bef76808f3b572e5900112b81927ba5bb5f67e1bda28b4049bf0e4aed78d");
 
     // no output when no input
     state.withCtap2(
