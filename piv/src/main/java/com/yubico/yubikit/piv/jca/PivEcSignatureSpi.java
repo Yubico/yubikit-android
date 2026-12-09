@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022-2025 Yubico.
+ * Copyright (C) 2022-2026 Yubico.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,8 +18,8 @@ package com.yubico.yubikit.piv.jca;
 
 import com.yubico.yubikit.core.util.Callback;
 import com.yubico.yubikit.core.util.Result;
+import com.yubico.yubikit.core.util.ZeroingByteArrayOutputStream;
 import com.yubico.yubikit.piv.PivSession;
-import java.io.ByteArrayOutputStream;
 import java.security.InvalidKeyException;
 import java.security.InvalidParameterException;
 import java.security.MessageDigest;
@@ -28,6 +28,7 @@ import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.SignatureException;
 import java.security.SignatureSpi;
+import java.util.Arrays;
 import org.jspecify.annotations.Nullable;
 
 public abstract class PivEcSignatureSpi extends SignatureSpi {
@@ -85,10 +86,13 @@ public abstract class PivEcSignatureSpi extends SignatureSpi {
     if (privateKey == null) {
       throw new SignatureException("Not initialized");
     }
+    byte[] message = digest();
     try {
-      return privateKey.rawSignOrDecrypt(provider, digest());
+      return privateKey.rawSignOrDecrypt(provider, message);
     } catch (Exception e) {
       throw new SignatureException(e);
+    } finally {
+      Arrays.fill(message, (byte) 0);
     }
   }
 
@@ -110,7 +114,7 @@ public abstract class PivEcSignatureSpi extends SignatureSpi {
   }
 
   public static class Prehashed extends PivEcSignatureSpi {
-    private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+    private final ZeroingByteArrayOutputStream buffer = new ZeroingByteArrayOutputStream();
 
     Prehashed(Callback<Callback<Result<PivSession, Exception>>> provider) {
       super(provider);
@@ -134,7 +138,9 @@ public abstract class PivEcSignatureSpi extends SignatureSpi {
 
     @Override
     protected byte[] digest() {
-      return buffer.toByteArray();
+      byte[] message = buffer.toByteArray();
+      buffer.reset();
+      return message;
     }
   }
 

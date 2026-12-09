@@ -65,11 +65,7 @@ internal class FidoWebViewSupportImpl {
 
             val bridge = FidoMessageBridge(coroutineScope, fidoClient)
 
-            val fidoJs =
-                FidoJs.CODE.replace(
-                    FidoJs.BRIDGE_PLACEHOLDER,
-                    FidoMessageBridge.JS_BRIDGE_NAME,
-                )
+            val fidoJs = FidoMessageBridge.script()
 
             // Use "*" to accept messages from any origin at the transport level.
             // Per-message HTTPS and origin validation is enforced in FidoMessageBridge.onPostMessage().
