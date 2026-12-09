@@ -2,7 +2,7 @@
 
 # --- Library ---
 # Published library version; the release workflow checks it against the release-candidate tag.
-yubikit = "3.4.0"
+yubikit = "3.4.1-SNAPSHOT"
 
 # --- Build toolchain ---
 java = "8"
