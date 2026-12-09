@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 Yubico.
+ * Copyright (C) 2024-2026 Yubico.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -54,6 +54,11 @@ public class LargeBlobExtensionTests {
   private void runTest(FidoTestState state) throws Throwable {
     final byte[] data1 = Codec.fromHex("112211221122112211221122112211");
     final byte[] data2 = Codec.fromHex("990099009900990099009900990099");
+    // Random data does not compress, so the encrypted blob spans several AES blocks
+    final byte[] data3 =
+        Codec.fromHex(
+            "73d51abbd89cb8196f0efb6892f94d68fccc2c35f0b84609e5f12c55dd85aba8"
+                + "d5d9bef76808f3b572e5900112b81927ba5bb5f67e1bda28b4049bf0e4aed78d");
 
     // no output when no input
     state.withCtap2(
@@ -99,6 +104,10 @@ public class LargeBlobExtensionTests {
 
     Assert.assertTrue(writeBlob(state, data1, cred2));
     Assert.assertArrayEquals(data1, readBlob(state, cred2));
+    Assert.assertArrayEquals(data2, readBlob(state, cred1));
+
+    Assert.assertTrue(writeBlob(state, data3, cred2));
+    Assert.assertArrayEquals(data3, readBlob(state, cred2));
     Assert.assertArrayEquals(data2, readBlob(state, cred1));
 
     deleteCreds(state, cred1, cred2);

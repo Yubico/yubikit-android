@@ -18,14 +18,15 @@ package com.yubico.yubikit.piv.jca;
 
 import com.yubico.yubikit.core.util.Callback;
 import com.yubico.yubikit.core.util.Result;
+import com.yubico.yubikit.core.util.ZeroingByteArrayOutputStream;
 import com.yubico.yubikit.piv.PivSession;
-import java.io.ByteArrayOutputStream;
 import java.security.InvalidKeyException;
 import java.security.InvalidParameterException;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.SignatureException;
 import java.security.SignatureSpi;
+import java.util.Arrays;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -36,7 +37,7 @@ import org.jspecify.annotations.Nullable;
  */
 public class PivMlDsaSignatureSpi extends SignatureSpi {
   private final Callback<Callback<Result<PivSession, Exception>>> provider;
-  private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+  private final ZeroingByteArrayOutputStream buffer = new ZeroingByteArrayOutputStream();
   @Nullable private PivPrivateKey privateKey;
 
   PivMlDsaSignatureSpi(Callback<Callback<Result<PivSession, Exception>>> provider) {
@@ -81,10 +82,14 @@ public class PivMlDsaSignatureSpi extends SignatureSpi {
     if (privateKey == null) {
       throw new SignatureException("Not initialized");
     }
+    byte[] message = buffer.toByteArray();
+    buffer.reset();
     try {
-      return privateKey.rawSignOrDecrypt(provider, buffer.toByteArray());
+      return privateKey.rawSignOrDecrypt(provider, message);
     } catch (Exception e) {
       throw new SignatureException(e);
+    } finally {
+      Arrays.fill(message, (byte) 0);
     }
   }
 

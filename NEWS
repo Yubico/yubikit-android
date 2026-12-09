@@ -60,6 +60,38 @@
   - fido: makeCredential fails with BadResponseException (over CTAP1, an IOException
           caused by it) when the authenticator returns a malformed credential public key,
           instead of an unchecked exception
+  - fido: large blobs are encrypted and decrypted with a single Cipher.doFinal() call;
+          with JCA providers that return output from update(), such as SunJCE, blobs of
+          16 bytes or more were written truncated
+  - piv: the NONEwithECDSA, Ed25519, ML-DSA and RSA signatures of PivProvider start a
+         new message after sign(), also when signing fails, as JCA requires; before, the
+         prehashed and ML-DSA signatures included all earlier messages
+  - oath: a TOTP credential whose issuer or name starts with digits and a slash, such
+          as "15/x", is stored with its period even when it is the default 30, so it is
+          not read back with period 15; a credential id with a period too large for an
+          int is read as a name with the default period instead of failing
+          listCredentials() and calculateCodes() with NumberFormatException
+  - fido: AttestationObject.toBytes(), and so the attestation object returned by
+          makeCredential, contains only fmt, authData and attStmt, as WebAuthn defines
+          it; largeBlobKey, epAtt and unsignedExtensionOutputs are no longer included
+          but are still returned by getLargeBlobKey(), getEnterpriseAttestation() and
+          getUnsignedExtensionOutputs(). KEY_LARGE_BLOB_KEY, KEY_EP_ATT and
+          KEY_UNSIGNED_EXTENSION_OUTPUTS are deprecated
+  - fido-ui: the WebView bridge checks the frame, origin and message type before
+             reading a message, so an ArrayBuffer message no longer crashes the app
+  - fido-ui: requests longer than 64K chars are rejected with NotAllowedError: by the
+             injected script before sending, by the WebView bridge before parsing, and
+             by FidoClient makeCredential() and getAssertion(), which return a
+             WebAuthnClientException; a FIDO request whose activity cannot be started
+             returns the error instead of failing every later request with
+             "A FIDO request is already in progress"
+  - piv: the PivProvider KeyStore's deleteEntry() also deletes the private key on
+         firmware 5.7.0 and later, except in the attestation slot (F9); on older
+         firmware it deletes only the certificate, as before, and from firmware 5.3.0
+         getKey() still returns the key that remains in the slot. On firmware 5.3.0 and
+         later, getKey() returns null for an empty slot and getEntry() returns a
+         TrustedCertificateEntry for a slot with a certificate but no key, instead of
+         throwing
   - build: updated dependencies, GitHub Actions and the Gradle wrapper (9.9.2)
 * Version 3.3.0 (released 2026-10-29)
  ** new:

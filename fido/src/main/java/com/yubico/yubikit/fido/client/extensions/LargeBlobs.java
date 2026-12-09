@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 Yubico.
+ * Copyright (C) 2024-2026 Yubico.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -406,8 +406,7 @@ public class LargeBlobs {
       GCMParameterSpec p = new GCMParameterSpec(128, nonce);
       c.init(mode, k, p);
       c.updateAAD(associatedData);
-      c.update(ciphertext);
-      return c.doFinal();
+      return c.doFinal(ciphertext);
     }
   }
 
