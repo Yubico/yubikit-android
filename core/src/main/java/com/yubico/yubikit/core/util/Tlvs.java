@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2019-2022 Yubico.
+ * Copyright (C) 2019-2026 Yubico.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,10 +18,12 @@ package com.yubico.yubikit.core.util;
 
 import com.yubico.yubikit.core.application.BadResponseException;
 import java.io.ByteArrayOutputStream;
+import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /** Utility methods to encode and decode BER-TLV data. */
@@ -60,6 +62,56 @@ public class Tlvs {
       tlvs.put(tlv.getTag(), tlv.getValue());
     }
     return tlvs;
+  }
+
+  /**
+   * Decodes a sequence of BER-TLV encoded data, keeping only the values of the given tags.
+   *
+   * <p>Values with other tags are skipped without being copied. Iteration order is preserved.
+   *
+   * @param data sequence of TLV encoded data
+   * @param maxRecords the maximum number of TLVs, of any tag, that data may contain
+   * @param tags the tags to keep
+   * @return map of Tag-Value pairs for the requested tags found in data
+   * @throws BadResponseException if the data is malformed, contains more than maxRecords TLVs, or
+   *     contains one of the requested tags more than once
+   */
+  public static Map<Integer, byte[]> findValues(byte[] data, int maxRecords, int... tags)
+      throws BadResponseException {
+    ByteBuffer buffer = ByteBuffer.wrap(data);
+    Map<Integer, byte[]> values = new LinkedHashMap<>();
+    int records = 0;
+    try {
+      while (buffer.hasRemaining()) {
+        if (++records > maxRecords) {
+          throw new BadResponseException("More than " + maxRecords + " TLVs");
+        }
+        int tag = Tlv.readTag(buffer);
+        int length = Tlv.readLength(buffer);
+        if (!contains(tags, tag)) {
+          buffer.position(buffer.position() + length);
+        } else if (values.containsKey(tag)) {
+          throw new BadResponseException(
+              String.format(Locale.ROOT, "Duplicate TLV with tag %02x", tag));
+        } else {
+          byte[] value = new byte[length];
+          buffer.get(value);
+          values.put(tag, value);
+        }
+      }
+    } catch (IllegalArgumentException | BufferUnderflowException e) {
+      throw new BadResponseException("Malformed TLV data", e);
+    }
+    return values;
+  }
+
+  private static boolean contains(int[] tags, int tag) {
+    for (int t : tags) {
+      if (t == tag) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 Yubico.
+ * Copyright (C) 2025-2026 Yubico.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,6 +21,7 @@ import static com.yubico.yubikit.oath.OathSession.TAG_NAME;
 import static com.yubico.yubikit.oath.OathSession.TAG_VERSION;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -119,6 +120,25 @@ public class OathSessionTest {
             tlv(0x76, (byte) 6))) {
       Credential credential = session.calculateCodes(0).keySet().iterator().next();
       assertThrows(IOException.class, () -> session.calculateCode(credential, 0L));
+    }
+  }
+
+  @Test
+  public void calculateCodeReportsMalformedTlvAsBadResponse() throws Exception {
+    for (byte[] response :
+        new byte[][] {
+          {0x76, 0x05, 0x06}, // truncated
+          concat(tlv(0x76, (byte) 6, (byte) 0, (byte) 0, (byte) 0, (byte) 1), new byte[] {0}),
+        }) {
+      try (OathSession session =
+          sessionReturning(
+              concat(NAME, tlv(0x76, (byte) 6, (byte) 0, (byte) 0, (byte) 0, (byte) 1)),
+              response)) {
+        Credential credential = session.calculateCodes(0).keySet().iterator().next();
+        IOException e =
+            assertThrows(IOException.class, () -> session.calculateCode(credential, 0L));
+        assertTrue(e.getCause() instanceof BadResponseException);
+      }
     }
   }
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2022 Yubico.
+ * Copyright (C) 2020-2026 Yubico.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,6 +17,7 @@ package com.yubico.yubikit.core.util;
 
 import com.yubico.yubikit.core.application.BadResponseException;
 import java.nio.BufferUnderflowException;
+import java.util.Map;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -109,5 +110,42 @@ public class TlvsTest {
   @Test(expected = BufferUnderflowException.class)
   public void testTruncatedListEntry() {
     Tlvs.decodeList(new byte[] {0x01, 0x01, (byte) 0xAA, 0x02, 0x04, 0x01, 0x02});
+  }
+
+  @Test
+  public void testFindValuesSkipsOtherTags() throws BadResponseException {
+    byte[] data = {0x01, 0x01, 0x0A, 0x7F, 0x49, 0x02, 0x0B, 0x0C, 0x02, 0x00, 0x03, 0x01, 0x0D};
+
+    Map<Integer, byte[]> values = Tlvs.findValues(data, 4, 0x7F49, 0x03, 0x05);
+
+    Assert.assertEquals(2, values.size());
+    Assert.assertArrayEquals(new byte[] {0x0B, 0x0C}, values.get(0x7F49));
+    Assert.assertArrayEquals(new byte[] {0x0D}, values.get(0x03));
+  }
+
+  @Test
+  public void testFindValuesRejectsDuplicateRequestedTag() throws BadResponseException {
+    byte[] data = {0x01, 0x01, 0x0A, 0x01, 0x00, 0x02, 0x00};
+
+    Assert.assertEquals(1, Tlvs.findValues(data, 3, 0x02).size());
+    Assert.assertThrows(BadResponseException.class, () -> Tlvs.findValues(data, 3, 0x01));
+  }
+
+  @Test
+  public void testFindValuesRejectsMoreThanMaxRecords() throws BadResponseException {
+    byte[] data = {0x01, 0x00, 0x02, 0x00, 0x03, 0x00};
+
+    Assert.assertEquals(1, Tlvs.findValues(data, 3, 0x01).size());
+    Assert.assertThrows(BadResponseException.class, () -> Tlvs.findValues(data, 2, 0x01));
+  }
+
+  @Test
+  public void testFindValuesRejectsMalformedData() {
+    for (byte[] data :
+        new byte[][] {
+          {0x01, 0x10, 0x00}, {0x02, 0x10, 0x00}, {0x01}, {0x01, (byte) 0x80},
+        }) {
+      Assert.assertThrows(BadResponseException.class, () -> Tlvs.findValues(data, 4, 0x01));
+    }
   }
 }

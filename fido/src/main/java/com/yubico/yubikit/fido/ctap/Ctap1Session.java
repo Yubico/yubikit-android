@@ -204,7 +204,7 @@ public class Ctap1Session extends CtapSession {
    *
    * @param clientParam SHA256 hash of the ClientData used for the request
    * @param appParam SHA256 hash of the app ID used for the request
-   * @param keyHandle the binary key handle of the credential
+   * @param keyHandle the binary key handle of the credential, at most 255 bytes
    * @param checkOnly true to send a "check-only" request to determine if a key handle is known
    * @return the authentication response from the authenticator
    * @throws IOException if communication fails
@@ -221,6 +221,9 @@ public class Ctap1Session extends CtapSession {
     }
     if (appParam.length != 32) {
       throw new IllegalArgumentException("appParam must be 32 bytes");
+    }
+    if (keyHandle.length > 255) {
+      throw new IllegalArgumentException("keyHandle must be at most 255 bytes");
     }
 
     ByteBuffer buffer =

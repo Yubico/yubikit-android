@@ -19,6 +19,7 @@ package com.yubico.yubikit.fido.client.extensions;
 import com.yubico.yubikit.Codec;
 import com.yubico.yubikit.core.internal.codec.Base64;
 import com.yubico.yubikit.fido.FidoTestState;
+import com.yubico.yubikit.fido.client.ClientError;
 import com.yubico.yubikit.fido.utils.ClientHelper;
 import com.yubico.yubikit.fido.utils.CreationOptionsBuilder;
 import com.yubico.yubikit.fido.utils.RequestOptionsBuilder;
@@ -47,6 +48,51 @@ public class LargeBlobExtensionTests {
   public static void test(FidoTestState state) throws Throwable {
     LargeBlobExtensionTests largeBlobExtensionTests = new LargeBlobExtensionTests();
     largeBlobExtensionTests.runTest(state);
+  }
+
+  /**
+   * Without a resident key, largeBlobKey is not sent, as authenticators reject it: "preferred"
+   * registers and reports unsupported, "required" fails before the authenticator is asked.
+   */
+  public static void testWithoutResidentKey(FidoTestState state) throws Throwable {
+    LargeBlobExtensionTests tests = new LargeBlobExtensionTests();
+    state.withCtap2(
+        session -> {
+          Assume.assumeTrue(session.getCachedInfo().getExtensions().contains(LARGE_BLOB_KEY));
+          PublicKeyCredential cred =
+              new ClientHelper(session)
+                  .makeCredential(
+                      new CreationOptionsBuilder()
+                          .residentKey(false)
+                          .extensions(
+                              Collections.singletonMap(
+                                  LARGE_BLOB,
+                                  Collections.singletonMap(KEY_SUPPORT, ATTR_PREFERRED)))
+                          .build());
+          Assert.assertEquals(Boolean.FALSE, tests.getResultValue(cred, KEY_SUPPORTED));
+        });
+
+    state.withCtap2(
+        session -> {
+          Assume.assumeTrue(
+              Boolean.TRUE.equals(session.getCachedInfo().getOptions().get("largeBlobs")));
+          ClientError error =
+              Assert.assertThrows(
+                  ClientError.class,
+                  () ->
+                      new ClientHelper(session)
+                          .makeCredential(
+                              new CreationOptionsBuilder()
+                                  .residentKey(false)
+                                  .extensions(
+                                      Collections.singletonMap(
+                                          LARGE_BLOB,
+                                          Collections.singletonMap(KEY_SUPPORT, ATTR_REQUIRED)))
+                                  .build()));
+          Assert.assertEquals(ClientError.Code.CONFIGURATION_UNSUPPORTED, error.getErrorCode());
+          // Raised by the client, not reported by the authenticator
+          Assert.assertTrue(error.getCause() instanceof ExtensionNotSupportedException);
+        });
   }
 
   private LargeBlobExtensionTests() {}
