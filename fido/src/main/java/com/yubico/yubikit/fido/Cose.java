@@ -52,6 +52,20 @@ public class Cose {
   }
 
   /**
+   * COSE elliptic curves.
+   *
+   * @see <a href="https://www.iana.org/assignments/cose/cose.xhtml#elliptic-curves">COSE Elliptic
+   *     Curves</a>
+   */
+  private static final class Curve {
+    static final int P256 = 1;
+    static final int P384 = 2;
+    static final int P521 = 3;
+    static final int ED25519 = 6;
+    static final int ED448 = 7;
+  }
+
+  /**
    * COSE algorithm identifiers.
    *
    * @see <a href="https://www.iana.org/assignments/cose/cose.xhtml#algorithms">COSE Algorithms</a>
@@ -120,6 +134,26 @@ public class Cose {
     KEY_TYPE_BY_ALGORITHM = Collections.unmodifiableMap(keyTypes);
   }
 
+  /**
+   * The COSE curve that each known algorithm requires. Algorithms that are not listed are not
+   * checked.
+   */
+  private static final Map<Integer, Integer> CURVE_BY_ALGORITHM;
+
+  static {
+    Map<Integer, Integer> curves = new HashMap<>();
+    curves.put(Algorithm.ES256, Curve.P256);
+    curves.put(Algorithm.ESP256, Curve.P256);
+    curves.put(Algorithm.ES384, Curve.P384);
+    curves.put(Algorithm.ESP384, Curve.P384);
+    curves.put(Algorithm.ES512, Curve.P521);
+    curves.put(Algorithm.ESP512, Curve.P521);
+    curves.put(Algorithm.EDDSA, Curve.ED25519);
+    curves.put(Algorithm.ED25519, Curve.ED25519);
+    curves.put(Algorithm.ED448, Curve.ED448);
+    CURVE_BY_ALGORITHM = Collections.unmodifiableMap(curves);
+  }
+
   public static Integer getAlgorithm(Map<Integer, ?> cosePublicKey) {
     Integer alg = (Integer) Objects.requireNonNull(cosePublicKey.get(3));
     logger.debug("alg: {}", alg);
@@ -141,6 +175,11 @@ public class Cose {
     if (expectedKty != null && !expectedKty.equals(kty)) {
       throw new IllegalArgumentException(
           "COSE key type " + kty + " does not match algorithm " + alg);
+    }
+    Integer expectedCrv = CURVE_BY_ALGORITHM.get(alg);
+    Object crv = cosePublicKey.get(-1);
+    if (expectedCrv != null && !expectedCrv.equals(crv)) {
+      throw new IllegalArgumentException("COSE curve " + crv + " does not match algorithm " + alg);
     }
     PublicKey publicKey;
     switch (kty) {

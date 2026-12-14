@@ -17,6 +17,8 @@ throw new Error('FIDO WebAuthn bridge is not available in sub-frames')
 // check if replaced in Android: if not defined, throws a 'ReferenceError'.
 JAVASCRIPT_BRIDGE
 var __fido_promise_cache__ = {}
+// Replaced at injection time with the message length limit of FidoMessageBridge.
+var __fido_max_message_length__ = MAX_MESSAGE_LENGTH
 // Listen for responses from the Java bridge delivered via JavaScriptReplyProxy
 JAVASCRIPT_BRIDGE.onmessage = function(event) {
 var data
@@ -65,11 +67,18 @@ return value
 console.log('options:', options_json)
 // Send request to the Java bridge via postMessage
 try {
-JAVASCRIPT_BRIDGE.postMessage(JSON.stringify({
+var message = JSON.stringify({
 method: method,
 promiseUuid: uuid,
 options: options_json
-}))
+})
+if (message.length > __fido_max_message_length__) {
+delete __fido_promise_cache__[uuid]
+console.error('FIDO bridge: request too large:', message.length)
+reject(new DOMException('Request is too large', 'NotAllowedError'))
+return
+}
+JAVASCRIPT_BRIDGE.postMessage(message)
 } catch(e) {
 delete __fido_promise_cache__[uuid]
 console.error('FIDO bridge: postMessage failed:', e)

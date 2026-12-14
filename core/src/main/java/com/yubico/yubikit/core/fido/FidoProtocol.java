@@ -24,6 +24,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.concurrent.TimeUnit;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,6 +56,18 @@ public class FidoProtocol implements Closeable {
 
   /** Nonce, channel ID, protocol version, three version bytes and capabilities. */
   private static final int INIT_RESPONSE_LENGTH = 17;
+
+  /**
+   * CTAPHID_INIT responses for other nonces to skip, from other applications initializing on the
+   * broadcast channel at the same time, before giving up.
+   */
+  private static final int MAX_FOREIGN_INIT_RESPONSES = 8;
+
+  /**
+   * Time to wait after sending CTAPHID_CANCEL for the response to a cancelled command, and between
+   * packets of that response.
+   */
+  static final long CANCEL_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(5);
 
   /**
    * Protocol capabilities
@@ -95,14 +108,26 @@ public class FidoProtocol implements Closeable {
     byte[] nonce = RandomUtils.getRandomBytes(8);
 
     channelId = 0xffffffff;
-    ByteBuffer buffer = ByteBuffer.wrap(sendAndReceive(CTAPHID_INIT, nonce, null));
-    if (buffer.remaining() < INIT_RESPONSE_LENGTH) {
-      throw new IOException("CTAPHID_INIT response is too short");
-    }
+    send(CTAPHID_INIT, nonce);
     byte[] responseNonce = new byte[nonce.length];
-    buffer.get(responseNonce);
-    if (!MessageDigest.isEqual(nonce, responseNonce)) {
-      throw new IOException("Got wrong nonce!");
+    ByteBuffer buffer;
+    for (int foreignResponses = 0; ; foreignResponses++) {
+      buffer = ByteBuffer.wrap(receive(CTAPHID_INIT, defaultState));
+      // Without a whole nonce the response cannot be told apart from our own
+      if (buffer.remaining() < nonce.length) {
+        throw new IOException("CTAPHID_INIT response is too short");
+      }
+      buffer.get(responseNonce);
+      if (MessageDigest.isEqual(nonce, responseNonce)) {
+        break;
+      }
+      if (foreignResponses == MAX_FOREIGN_INIT_RESPONSES) {
+        throw new IOException("No CTAPHID_INIT response with the sent nonce");
+      }
+      logger.debug("Ignoring CTAPHID_INIT response for another nonce");
+    }
+    if (buffer.remaining() < INIT_RESPONSE_LENGTH - nonce.length) {
+      throw new IOException("CTAPHID_INIT response is too short");
     }
 
     channelId = buffer.getInt();
@@ -125,6 +150,11 @@ public class FidoProtocol implements Closeable {
               payload.length, MAX_MESSAGE_LENGTH));
     }
 
+    send(cmd, payload);
+    return receive(cmd, state);
+  }
+
+  private void send(byte cmd, byte[] payload) throws IOException {
     ByteBuffer toSend = ByteBuffer.wrap(payload);
     byte[] buffer = new byte[FidoConnection.PACKET_SIZE];
     ByteBuffer packet = ByteBuffer.wrap(buffer);
@@ -142,32 +172,45 @@ public class FidoProtocol implements Closeable {
       packet.clear();
       packet.putInt(channelId).put((byte) (seq++ & SEQUENCE_MASK));
     } while (toSend.hasRemaining());
+  }
 
-    // Read response
-    seq = 0;
+  private byte[] receive(byte cmd, CommandState state) throws IOException {
+    byte[] buffer = new byte[FidoConnection.PACKET_SIZE];
+    ByteBuffer packet = ByteBuffer.wrap(buffer);
+    int seq = 0;
     ByteBuffer response = null;
+    // After CTAPHID_CANCEL, the time CANCEL was sent or the last response packet arrived
+    long cancelProgressAt = 0;
+    boolean cancelSent = false;
+    // A KEEPALIVE after CTAPHID_CANCEL means the key is still processing; a CANCEL sent very
+    // early can be ignored, so send it again
+    boolean resendCancel = false;
     do {
       packet.clear();
-      if (state.waitForCancel(0)) {
-        logger.debug("sending CTAP cancel...");
-        Arrays.fill(buffer, (byte) 0);
-        packet.putInt(channelId).put(CTAPHID_CANCEL);
-        connection.send(buffer);
-        if (logger.isTraceEnabled()) {
-          logger.trace("Sent over fido: {}", StringUtils.bytesToHex(buffer));
+      if (cancelSent) {
+        if (nanoTime() - cancelProgressAt > CANCEL_TIMEOUT_NANOS) {
+          throw new IOException(
+              "Command cancelled, but the response did not complete after CTAPHID_CANCEL");
         }
-        packet.clear();
+        if (resendCancel) {
+          sendCancel(buffer, packet);
+          resendCancel = false;
+        }
+      } else if (state.waitForCancel(0)) {
+        sendCancel(buffer, packet);
+        cancelSent = true;
+        cancelProgressAt = nanoTime();
       }
 
       connection.receive(buffer);
-      if (logger.isTraceEnabled()) {
-        logger.trace("Received over fido: {}", StringUtils.bytesToHex(buffer));
-      }
       int responseChannel = packet.getInt();
       if (responseChannel != channelId) {
         // Other applications may use the device on their own channels; their packets are not ours
         logger.debug("Ignoring packet for channel 0x{}", String.format("%08x", responseChannel));
         continue;
+      }
+      if (logger.isTraceEnabled()) {
+        logger.trace("Received over fido: {}", StringUtils.bytesToHex(buffer));
       }
       if (response == null) {
         byte responseCmd = packet.get();
@@ -179,6 +222,7 @@ public class FidoProtocol implements Closeable {
           if ((packet.getShort() & 0xFFFF) > 0) {
             state.onKeepAliveStatus(packet.get());
           }
+          resendCancel = cancelSent;
           continue;
         } else if (responseCmd == CTAPHID_ERROR) {
           byte error = (packet.getShort() & 0xFFFF) > 0 ? packet.get() : ERR_OTHER;
@@ -197,9 +241,29 @@ public class FidoProtocol implements Closeable {
         }
       }
       response.put(buffer, packet.position(), Math.min(packet.remaining(), response.remaining()));
+      if (cancelSent) {
+        // KEEPALIVE does not get here, so it does not extend the wait
+        cancelProgressAt = nanoTime();
+      }
     } while (response == null || response.hasRemaining());
 
     return response.array();
+  }
+
+  private void sendCancel(byte[] buffer, ByteBuffer packet) throws IOException {
+    logger.debug("sending CTAP cancel...");
+    Arrays.fill(buffer, (byte) 0);
+    packet.putInt(channelId).put(CTAPHID_CANCEL);
+    connection.send(buffer);
+    if (logger.isTraceEnabled()) {
+      logger.trace("Sent over fido: {}", StringUtils.bytesToHex(buffer));
+    }
+    packet.clear();
+  }
+
+  /** Returns the current time for the cancel timeout, see {@link System#nanoTime()}. */
+  long nanoTime() {
+    return System.nanoTime();
   }
 
   public Version getVersion() {

@@ -74,6 +74,11 @@ public class ExtensionsInstrumentedTests {
     }
 
     @Test
+    public void testLargeBlobExtensionWithoutResidentKey() throws Throwable {
+      withDevice(LargeBlobExtensionTests::testWithoutResidentKey);
+    }
+
+    @Test
     public void testCredBlobExtension() throws Throwable {
       withDevice(CredBlobExtensionTests::test);
     }

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022-2025 Yubico.
+ * Copyright (C) 2022-2026 Yubico.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -117,9 +117,11 @@ public class PivRsaSignatureSpi extends SignatureSpi {
       throw new SignatureException("Not initialized");
     }
     try {
+      // sign() resets the delegate, so call it first to also reset it if a later step fails
+      byte[] dummySignature = delegate.sign();
       Cipher rawRsa = Cipher.getInstance("RSA/ECB/NoPadding");
       rawRsa.init(Cipher.ENCRYPT_MODE, dummyKeys.get(this.privateKey.keyType).getPublic());
-      byte[] padded = rawRsa.doFinal(delegate.sign());
+      byte[] padded = rawRsa.doFinal(dummySignature);
       return privateKey.rawSignOrDecrypt(provider, padded);
     } catch (Exception e) {
       throw new SignatureException(e);

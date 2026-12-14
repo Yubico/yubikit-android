@@ -236,6 +236,20 @@ public class Ctap1SessionTest {
     }
   }
 
+  @Test
+  public void authenticateRejectsKeyHandleLongerThan255Bytes() throws Exception {
+    SmartCardProtocol mock = mock(SmartCardProtocol.class);
+    when(mock.sendAndReceive(argThat(apdu -> apdu.getIns() == Ctap1Session.INS_AUTHENTICATE)))
+        .thenReturn(new byte[] {1, 0, 0, 0, 1});
+    try (Ctap1Session session = new Ctap1Session(mock, null)) {
+      Assert.assertEquals(
+          1, session.authenticate(new byte[32], new byte[32], new byte[255], false).getCounter());
+      Assert.assertThrows(
+          IllegalArgumentException.class,
+          () -> session.authenticate(new byte[32], new byte[32], new byte[256], false));
+    }
+  }
+
   private static final byte[] KEY_HANDLE = filled(16, (byte) 0xD4);
   private static final byte[] CERTIFICATE = new byte[] {0x30, 0x03, 0x02, 0x01, 0x2A};
   private static final byte[] SIGNATURE =

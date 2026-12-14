@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2025 Yubico.
+ * Copyright (C) 2020-2026 Yubico.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,12 +18,13 @@ package com.yubico.yubikit.fido;
 
 import static java.lang.Boolean.FALSE;
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
 import com.yubico.yubikit.core.application.CommandException;
+import com.yubico.yubikit.core.application.CommandState;
+import com.yubico.yubikit.core.util.Pair;
 import com.yubico.yubikit.fido.client.ClientError;
 import com.yubico.yubikit.fido.client.Ctap2Client;
 import com.yubico.yubikit.fido.ctap.ClientPin;
@@ -31,17 +32,14 @@ import com.yubico.yubikit.fido.ctap.Config;
 import com.yubico.yubikit.fido.ctap.Ctap2Session;
 import com.yubico.yubikit.fido.utils.TestData;
 import com.yubico.yubikit.fido.webauthn.AttestationConveyancePreference;
-import com.yubico.yubikit.fido.webauthn.AuthenticatorAttestationResponse;
-import com.yubico.yubikit.fido.webauthn.AuthenticatorResponse;
 import com.yubico.yubikit.fido.webauthn.AuthenticatorSelectionCriteria;
-import com.yubico.yubikit.fido.webauthn.PublicKeyCredential;
+import com.yubico.yubikit.fido.webauthn.ClientExtensionResults;
 import com.yubico.yubikit.fido.webauthn.PublicKeyCredentialCreationOptions;
 import com.yubico.yubikit.fido.webauthn.PublicKeyCredentialRpEntity;
 import com.yubico.yubikit.fido.webauthn.PublicKeyCredentialUserEntity;
 import com.yubico.yubikit.fido.webauthn.ResidentKeyRequirement;
 import java.io.IOException;
 import java.util.Collections;
-import java.util.Map;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
@@ -66,17 +64,13 @@ public class EnterpriseAttestationTests {
         "Enterprise attestation not supported",
         session.getCachedInfo().getOptions().containsKey("ep"));
     enableEp(session, state);
-    Ctap2Client webauthn = new Ctap2Client(session);
+    EpClient webauthn = new EpClient(session);
     webauthn
         .getUserAgentConfiguration()
         .setEpSupportedRpIds(Collections.singletonList(TestData.RP_ID));
 
-    PublicKeyCredential credential =
-        makeCredential(webauthn, AttestationConveyancePreference.ENTERPRISE, 2);
-
-    final Map<String, ?> attestationObject = getAttestationObject(credential.getResponse());
-    assertNotNull(attestationObject);
-    assertTrue((Boolean) attestationObject.get("epAtt"));
+    Boolean epAtt = enterpriseAttestation(webauthn, AttestationConveyancePreference.ENTERPRISE, 2);
+    assertEquals(Boolean.TRUE, epAtt);
   }
 
   // test with RP ID which is not in platform RP ID list
@@ -87,15 +81,10 @@ public class EnterpriseAttestationTests {
         session.getCachedInfo().getOptions().containsKey("ep"));
 
     enableEp(session, state);
-    Ctap2Client webauthn = new Ctap2Client(session);
+    EpClient webauthn = new EpClient(session);
 
-    PublicKeyCredential credential =
-        makeCredential(webauthn, AttestationConveyancePreference.ENTERPRISE, 2);
-
-    Map<String, ?> attestationObject = getAttestationObject(credential.getResponse());
-    assertNotNull(attestationObject);
-    assertTrue(
-        !attestationObject.containsKey("epAtt") || FALSE.equals(attestationObject.get("epAtt")));
+    Boolean epAtt = enterpriseAttestation(webauthn, AttestationConveyancePreference.ENTERPRISE, 2);
+    assertTrue(epAtt == null || FALSE.equals(epAtt));
   }
 
   public static void testVendorFacilitatedEA(Ctap2Session session, FidoTestState state)
@@ -105,17 +94,13 @@ public class EnterpriseAttestationTests {
         session.getCachedInfo().getOptions().containsKey("ep"));
 
     enableEp(session, state);
-    Ctap2Client webauthn = new Ctap2Client(session);
+    EpClient webauthn = new EpClient(session);
     webauthn
         .getUserAgentConfiguration()
         .setEpSupportedRpIds(Collections.singletonList(TestData.RP_ID));
 
-    PublicKeyCredential credential =
-        makeCredential(webauthn, AttestationConveyancePreference.ENTERPRISE, 1);
-
-    final Map<String, ?> attestationObject = getAttestationObject(credential.getResponse());
-    assertNotNull(attestationObject);
-    assertEquals(Boolean.TRUE, attestationObject.get("epAtt"));
+    Boolean epAtt = enterpriseAttestation(webauthn, AttestationConveyancePreference.ENTERPRISE, 1);
+    assertEquals(Boolean.TRUE, epAtt);
   }
 
   // test with different PublicKeyCredentialCreationOptions AttestationConveyancePreference
@@ -133,60 +118,50 @@ public class EnterpriseAttestationTests {
     // attestation = null
     state.withCtap2(
         session -> {
-          final Ctap2Client webauthn = setupClient(session);
-          PublicKeyCredential credential = makeCredential(webauthn, null, 2);
-
-          Map<String, ?> attestationObject = getAttestationObject(credential.getResponse());
-          assertNull(attestationObject.get("epAtt"));
+          final EpClient webauthn = setupClient(session);
+          Boolean epAtt = enterpriseAttestation(webauthn, null, 2);
+          assertNull(epAtt);
         });
 
     // attestation = DIRECT
     state.withCtap2(
         session -> {
-          final Ctap2Client webauthn = setupClient(session);
-          PublicKeyCredential credential =
-              makeCredential(webauthn, AttestationConveyancePreference.DIRECT, 2);
-          Map<String, ?> attestationObject = getAttestationObject(credential.getResponse());
-          assertNull(attestationObject.get("epAtt"));
+          final EpClient webauthn = setupClient(session);
+          Boolean epAtt =
+              enterpriseAttestation(webauthn, AttestationConveyancePreference.DIRECT, 2);
+          assertNull(epAtt);
         });
 
     // attestation = INDIRECT
     state.withCtap2(
         session -> {
-          final Ctap2Client webauthn = setupClient(session);
-          PublicKeyCredential credential =
-              makeCredential(webauthn, AttestationConveyancePreference.DIRECT, 2);
-
-          Map<String, ?> attestationObject = getAttestationObject(credential.getResponse());
-          assertNull(attestationObject.get("epAtt"));
+          final EpClient webauthn = setupClient(session);
+          Boolean epAtt =
+              enterpriseAttestation(webauthn, AttestationConveyancePreference.INDIRECT, 2);
+          assertNull(epAtt);
         });
 
     // attestation = ENTERPRISE but null enterpriseAttestation
     state.withCtap2(
         session -> {
-          final Ctap2Client webauthn = setupClient(session);
-          PublicKeyCredential credential =
-              makeCredential(webauthn, AttestationConveyancePreference.ENTERPRISE, null);
-
-          Map<String, ?> attestationObject = getAttestationObject(credential.getResponse());
-          assertNull(attestationObject.get("epAtt"));
+          final EpClient webauthn = setupClient(session);
+          Boolean epAtt =
+              enterpriseAttestation(webauthn, AttestationConveyancePreference.ENTERPRISE, null);
+          assertNull(epAtt);
         });
 
     // attestation = ENTERPRISE
     state.withCtap2(
         session -> {
-          final Ctap2Client webauthn = setupClient(session);
-          PublicKeyCredential credential =
-              makeCredential(webauthn, AttestationConveyancePreference.ENTERPRISE, 2);
-
-          Map<String, ?> attestationObject = getAttestationObject(credential.getResponse());
-          assertEquals(Boolean.TRUE, attestationObject.get("epAtt"));
+          final EpClient webauthn = setupClient(session);
+          Boolean epAtt =
+              enterpriseAttestation(webauthn, AttestationConveyancePreference.ENTERPRISE, 2);
+          assertEquals(Boolean.TRUE, epAtt);
         });
   }
 
-  private static Ctap2Client setupClient(Ctap2Session session)
-      throws IOException, CommandException {
-    Ctap2Client webauthn = new Ctap2Client(session);
+  private static EpClient setupClient(Ctap2Session session) throws IOException, CommandException {
+    EpClient webauthn = new EpClient(session);
     webauthn
         .getUserAgentConfiguration()
         .setEpSupportedRpIds(Collections.singletonList(TestData.RP_ID));
@@ -212,28 +187,44 @@ public class EnterpriseAttestationTests {
         null);
   }
 
-  /** Helper method which extracts AuthenticatorAttestationResponse from the credential */
-  @SuppressWarnings("unchecked")
-  private static Map<String, ?> getAttestationObject(AuthenticatorResponse response) {
-    AuthenticatorAttestationResponse authenticatorAttestationResponse =
-        (AuthenticatorAttestationResponse) response;
-    return (Map<String, ?>) Cbor.decode(authenticatorAttestationResponse.getAttestationObject());
-  }
-
   /**
-   * Helper method which creates a PublicKeyCredential with specific attestation and
-   * enterpriseAttestation
+   * Creates a credential with specific attestation and enterpriseAttestation and returns the epAtt
+   * value from the authenticator, which is not part of the WebAuthn attestation object.
    */
-  private static PublicKeyCredential makeCredential(
-      Ctap2Client webauthn, @Nullable String attestation, @Nullable Integer enterpriseAttestation)
+  @Nullable
+  private static Boolean enterpriseAttestation(
+      EpClient webauthn, @Nullable String attestation, @Nullable Integer enterpriseAttestation)
       throws ClientError, IOException, CommandException {
     PublicKeyCredentialCreationOptions creationOptions = getCredentialCreationOptions(attestation);
-    return webauthn.makeCredential(
-        TestData.CLIENT_DATA_JSON_CREATE_PROVIDER,
-        creationOptions,
-        Objects.requireNonNull(creationOptions.getRp().getId()),
-        TestData.PIN,
-        enterpriseAttestation,
-        null);
+    return webauthn
+        .ctapMakeCredential(
+            TestData.CLIENT_DATA_HASH,
+            creationOptions,
+            Objects.requireNonNull(creationOptions.getRp().getId()),
+            TestData.PIN,
+            enterpriseAttestation,
+            null)
+        .first
+        .getEnterpriseAttestation();
+  }
+
+  /** Exposes the CTAP response of makeCredential. */
+  private static class EpClient extends Ctap2Client {
+    EpClient(Ctap2Session session) throws IOException, CommandException {
+      super(session);
+    }
+
+    @Override
+    protected Pair<Ctap2Session.CredentialData, ClientExtensionResults> ctapMakeCredential(
+        byte[] clientDataHash,
+        PublicKeyCredentialCreationOptions options,
+        String effectiveDomain,
+        char @Nullable [] pin,
+        @Nullable Integer enterpriseAttestation,
+        @Nullable CommandState state)
+        throws IOException, CommandException, ClientError {
+      return super.ctapMakeCredential(
+          clientDataHash, options, effectiveDomain, pin, enterpriseAttestation, state);
+    }
   }
 }

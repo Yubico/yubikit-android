@@ -16,6 +16,7 @@
 
 package com.yubico.yubikit.fido.client.extensions;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
@@ -28,6 +29,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.yubico.yubikit.Codec;
 import com.yubico.yubikit.core.application.BadResponseException;
 import com.yubico.yubikit.fido.ctap.Ctap2Session;
 import java.security.MessageDigest;
@@ -116,5 +118,31 @@ public class LargeBlobsTest {
   public void fragmentOfWrongTypeIsRejected() throws Exception {
     LargeBlobs largeBlobs = create((Object) "not bytes");
     assertThrows(BadResponseException.class, largeBlobs::readBlobArray);
+  }
+
+  @Test
+  public void aesGcmMatchesKnownAnswer() throws Exception {
+    byte[] key = new byte[32];
+    byte[] nonce = new byte[12];
+    byte[] plaintext = new byte[64];
+    for (int i = 0; i < key.length; i++) {
+      key[i] = (byte) i;
+    }
+    for (int i = 0; i < nonce.length; i++) {
+      nonce[i] = (byte) i;
+    }
+    for (int i = 0; i < plaintext.length; i++) {
+      plaintext[i] = (byte) i;
+    }
+    byte[] ad = new byte[] {'b', 'l', 'o', 'b', 64, 0, 0, 0, 0, 0, 0, 0};
+    // Computed with AESGCM from the Python cryptography package
+    byte[] expected =
+        Codec.fromHex(
+            "4703d418c1e0c41c85489d80bde4766293c79527e46e496b207eff9e01741ead"
+                + "21318cdf8be434bf5c8d55c6a4aa0617de6852be6ee395ed07ae102224decbd1"
+                + "3955f2f8b63e83eaa40f0f1336490afc");
+
+    assertArrayEquals(expected, LargeBlobs.AesGcm.encrypt(key, nonce, plaintext, ad));
+    assertArrayEquals(plaintext, LargeBlobs.AesGcm.decrypt(key, nonce, expected, ad));
   }
 }

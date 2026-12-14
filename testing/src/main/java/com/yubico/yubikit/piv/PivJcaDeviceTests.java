@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2025 Yubico.
+ * Copyright (C) 2020-2026 Yubico.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,6 +18,7 @@ package com.yubico.yubikit.piv;
 import static com.yubico.yubikit.piv.PivJcaUtils.setupJca;
 import static com.yubico.yubikit.piv.PivJcaUtils.tearDownJca;
 import static com.yubico.yubikit.piv.PivSession.FEATURE_CV25519;
+import static com.yubico.yubikit.piv.PivSession.FEATURE_MOVE_KEY;
 import static com.yubico.yubikit.piv.PivSession.FEATURE_P384;
 import static com.yubico.yubikit.piv.PivSession.FEATURE_RSA3072_RSA4096;
 
@@ -35,6 +36,7 @@ import java.util.Arrays;
 import javax.security.auth.Destroyable;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.Assert;
+import org.junit.Assume;
 
 public class PivJcaDeviceTests {
 
@@ -133,6 +135,34 @@ public class PivJcaDeviceTests {
         Assert.assertEquals(cert, keyStore.getCertificate(keyStore.getCertificateAlias(cert)));
       }
     }
+
+    tearDownJca();
+  }
+
+  /** deleteEntry removes both the private key and the certificate (firmware 5.7.0+). */
+  public static void testKeyStoreDeleteEntry(PivSession piv, PivTestState state) throws Exception {
+    Assume.assumeTrue("Key does not support deleting keys", piv.supports(FEATURE_MOVE_KEY));
+    setupJca(piv);
+    piv.authenticate(state.managementKey);
+
+    KeyStore keyStore = KeyStore.getInstance("YKPiv");
+    keyStore.load(null);
+    String alias = Slot.RETIRED1.getStringAlias();
+
+    KeyPair keyPair = PivTestUtils.loadKey(KeyType.ECCP256);
+    X509Certificate cert = PivTestUtils.createCertificate(keyPair);
+    keyStore.setEntry(
+        alias,
+        new KeyStore.PrivateKeyEntry(keyPair.getPrivate(), new Certificate[] {cert}),
+        new PivKeyStoreKeyParameters(PinPolicy.DEFAULT, TouchPolicy.DEFAULT));
+    Assert.assertNotNull(keyStore.getKey(alias, state.pin));
+
+    keyStore.deleteEntry(alias);
+    Assert.assertNull(keyStore.getKey(alias, state.pin));
+    Assert.assertNull(keyStore.getCertificate(alias));
+
+    // The slot is empty now, deleting it again succeeds
+    keyStore.deleteEntry(alias);
 
     tearDownJca();
   }

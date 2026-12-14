@@ -18,8 +18,15 @@ package com.yubico.yubikit.fido.android.ui.internal
 
 import android.app.Activity
 import android.content.Intent
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityOptionsCompat
+import com.yubico.yubikit.fido.android.ui.Origin
 import com.yubico.yubikit.fido.android.ui.WebAuthnClientException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -28,7 +35,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Unit tests for [parseFidoActivityResult] — the activity-result to [Result] mapping. */
+/** Unit tests for [parseFidoActivityResult] and for starting requests in [FidoClientImpl]. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class FidoClientImplTest {
@@ -70,5 +77,68 @@ class FidoClientImplTest {
         val result = parseFidoActivityResult(Activity.RESULT_OK, intent)
 
         assertEquals("{\"id\":\"abc\"}", result.getOrNull())
+    }
+
+    @Test
+    fun `failed launch returns the error and does not block the next request`() = runTest {
+        val launched = mutableListOf<FidoClientImpl.FidoRequest>()
+        var failure: RuntimeException? = RuntimeException("Request too large")
+        val launcher =
+            object : ActivityResultLauncher<FidoClientImpl.FidoRequest>() {
+                override val contract: ActivityResultContract<FidoClientImpl.FidoRequest, *>
+                    get() = throw UnsupportedOperationException()
+
+                override fun launch(
+                    input: FidoClientImpl.FidoRequest,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    launched += input
+                    failure?.let { throw it }
+                }
+
+                override fun unregister() = Unit
+            }
+        val client = FidoClientImpl(launcher)
+        val origin = Origin("https://example.com")
+
+        val result = client.makeCredential(origin, "{}", null)
+        assertEquals("Request too large", result.exceptionOrNull()?.message)
+
+        failure = null
+        val pending = launch { client.getAssertion(origin, "{}", null) }
+        runCurrent()
+        assertEquals(2, launched.size)
+        pending.cancel()
+    }
+
+    @Test
+    fun `oversized request fails without launching`() = runTest {
+        val launched = mutableListOf<FidoClientImpl.FidoRequest>()
+        val launcher =
+            object : ActivityResultLauncher<FidoClientImpl.FidoRequest>() {
+                override val contract: ActivityResultContract<FidoClientImpl.FidoRequest, *>
+                    get() = throw UnsupportedOperationException()
+
+                override fun launch(
+                    input: FidoClientImpl.FidoRequest,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    launched += input
+                }
+
+                override fun unregister() = Unit
+            }
+        val client = FidoClientImpl(launcher)
+        val origin = Origin("https://example.com")
+
+        val oversized = "x".repeat(FidoMessageBridge.MAX_MESSAGE_LENGTH + 1)
+        val error = client.makeCredential(origin, oversized, null).exceptionOrNull()
+        assertEquals("NotAllowedError", (error as WebAuthnClientException).webAuthnError)
+        assertTrue(launched.isEmpty())
+
+        val pending = launch { client.getAssertion(origin, "{}", null) }
+        runCurrent()
+        assertEquals(1, launched.size)
+        pending.cancel()
     }
 }

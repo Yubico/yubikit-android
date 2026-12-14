@@ -53,6 +53,32 @@ internal class FidoMessageBridge(
         /** The JS-accessible object name registered with [WebViewCompat.addWebMessageListener]. */
         const val JS_BRIDGE_NAME = "__ykfido__"
 
+        /**
+         * Maximum length of a request, in chars, for WebView messages here and for the request
+         * string in FidoClientImpl. The request is passed to the FIDO activity in an Intent, which
+         * must fit in the 1 MB Binder transaction buffer: 64K chars is 128 KB in a Parcel, and well
+         * above the size of real WebAuthn requests. A message under the limit can grow up to about
+         * twice its length when its options are re-serialized (org.json writes `/` as `\/`);
+         * FidoClientImpl then rejects it.
+         */
+        internal const val MAX_MESSAGE_LENGTH = 64 * 1024
+
+        /** Replaced with [MAX_MESSAGE_LENGTH] in js/fido.js, which applies the same limit. */
+        private const val MAX_MESSAGE_LENGTH_PLACEHOLDER = "MAX_MESSAGE_LENGTH"
+
+        /**
+         * fido.js serializes method and promiseUuid first, so the uuid of an oversized message can
+         * be read from its start without parsing it.
+         */
+        private val REQUEST_PREFIX =
+            Regex("^\\{\"$KEY_METHOD\":\"[a-z]+\",\"$KEY_PROMISE_UUID\":\"([0-9a-f-]{36})\"")
+        private const val REQUEST_PREFIX_LENGTH = 128
+
+        /** The script to inject, with the bridge name and message length limit filled in. */
+        internal fun script(): String = FidoJs.CODE
+            .replace(FidoJs.BRIDGE_PLACEHOLDER, JS_BRIDGE_NAME)
+            .replace(MAX_MESSAGE_LENGTH_PLACEHOLDER, MAX_MESSAGE_LENGTH.toString())
+
         // JSON protocol keys — shared contract with fido.js
         private const val KEY_METHOD = "method"
         private const val KEY_PROMISE_UUID = "promiseUuid"
@@ -98,24 +124,30 @@ internal class FidoMessageBridge(
         isMainFrame: Boolean,
         replyProxy: JavaScriptReplyProxy,
     ) {
-        val data = message.data
+        // Any frame can post to the bridge; a failure must not reach the WebView
+        try {
+            handleMessage(message, sourceOrigin, isMainFrame, replyProxy)
+        } catch (t: Throwable) {
+            logger.error("Failed to handle WebMessage", t)
+        }
+    }
 
-        // Best-effort parse so that early-rejection paths can echo back
-        // the promiseUuid and let the JS side reject the pending Promise.
-        val json =
-            try {
-                if (!data.isNullOrEmpty()) JSONObject(data) else null
-            } catch (_: Exception) {
-                null
-            }
-        val earlyUuid = json?.optString(KEY_PROMISE_UUID, "")?.ifEmpty { null }
-
+    /**
+     * Frame and origin are checked before the payload is parsed; their rejections echo back the
+     * promiseUuid of a string message, see [requestUuid].
+     */
+    private fun handleMessage(
+        message: WebMessageCompat,
+        sourceOrigin: Uri,
+        isMainFrame: Boolean,
+        replyProxy: JavaScriptReplyProxy,
+    ) {
         // Reject sub-frame requests — only the top-level page may use the bridge
         if (!isMainFrame) {
             logger.warn("Rejected FIDO request from sub-frame")
             replyProxy.postMessage(
                 errorResponseJson(
-                    promiseUuid = earlyUuid,
+                    promiseUuid = requestUuid(message),
                     message = "WebAuthn is not supported in sub-frames",
                 ),
             )
@@ -128,7 +160,7 @@ internal class FidoMessageBridge(
             logger.warn("Rejected FIDO request from non-HTTPS origin (scheme: {})", scheme)
             replyProxy.postMessage(
                 errorResponseJson(
-                    promiseUuid = earlyUuid,
+                    promiseUuid = requestUuid(message),
                     message = "WebAuthn requires an HTTPS origin",
                 ),
             )
@@ -140,18 +172,42 @@ internal class FidoMessageBridge(
             logger.warn("Rejected FIDO request with missing host")
             replyProxy.postMessage(
                 errorResponseJson(
-                    promiseUuid = earlyUuid,
+                    promiseUuid = requestUuid(message),
                     message = "WebAuthn requires an origin with a valid host",
                 ),
             )
             return
         }
 
+        // getData() throws for ArrayBuffer messages
+        if (message.type != WebMessageCompat.TYPE_STRING) {
+            logger.warn("Rejected non-string WebMessage")
+            replyProxy.postMessage(
+                errorResponseJson(promiseUuid = null, message = "Invalid message format"),
+            )
+            return
+        }
+
+        val data = message.data
         if (data.isNullOrEmpty()) {
             logger.warn("Received empty WebMessage, ignoring")
             return
         }
 
+        if (data.length > MAX_MESSAGE_LENGTH) {
+            logger.warn("Rejected WebMessage of {} chars", data.length)
+            replyProxy.postMessage(
+                errorResponseJson(promiseUuid = requestUuid(message), message = "Request is too large"),
+            )
+            return
+        }
+
+        val json =
+            try {
+                JSONObject(data)
+            } catch (_: Exception) {
+                null
+            }
         if (json == null) {
             logger.warn("Failed to parse WebMessage JSON")
             replyProxy.postMessage(
@@ -161,7 +217,7 @@ internal class FidoMessageBridge(
         }
 
         val method = json.optString(KEY_METHOD, "")
-        val promiseUuid = earlyUuid ?: ""
+        val promiseUuid = json.optString(KEY_PROMISE_UUID, "")
         val options = json.optString(KEY_OPTIONS, "")
 
         if (method.isEmpty() || promiseUuid.isEmpty() || options.isEmpty()) {
@@ -233,6 +289,26 @@ internal class FidoMessageBridge(
                     ),
                 )
             }
+        }
+    }
+
+    /**
+     * The promiseUuid of a rejected string message, so that the reply rejects the sender's pending
+     * promise instead of leaving it unsettled. A reply only reaches the frame that sent the message.
+     * Null for non-string messages, which carry no promiseUuid.
+     */
+    private fun requestUuid(message: WebMessageCompat): String? {
+        if (message.type != WebMessageCompat.TYPE_STRING) {
+            return null
+        }
+        val data = message.data ?: return null
+        if (data.length > MAX_MESSAGE_LENGTH) {
+            return REQUEST_PREFIX.find(data.take(REQUEST_PREFIX_LENGTH))?.groupValues?.get(1)
+        }
+        return try {
+            JSONObject(data).optString(KEY_PROMISE_UUID, "").ifEmpty { null }
+        } catch (_: Exception) {
+            null
         }
     }
 

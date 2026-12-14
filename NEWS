@@ -1,65 +1,113 @@
-* Next version (unreleased)
+* Version 3.4.0 (released 2026-12-09)
  ** new:
+  - core: Tlvs.findValues() reads the values of selected tags from TLV data, skipping
+          the others, with a limit on the number of TLVs
   - fido: hints on creation and request options, and attestationFormats on creation
           options (WebAuthn Level 3)
-  - fido: AuthenticatorData.isBe() and isBs() expose the backup eligibility and backup
-          state flags
   - fido: makeCredential sends attestationFormats as attestationFormatsPreference to
           authenticators that report their attestation formats
+  - fido: AuthenticatorData.isBe() and isBs() expose the backup eligibility and backup
+          state flags
+  - fido-ui: NfcAntennaHint accepts iconBorderColor to draw a border around the antenna
+             indicator
   - management: ManagementSession.readStorageInfo() returns the storage information
                 reported by the YubiKey (firmware 6.0.0+, SmartCard connection only)
  ** fixes & improvements:
   - core: over USB, the CTAPHID keepalive status and error code are read from the
           data byte instead of the length field, so a key waiting for touch is reported
           and errors show their real code
-  - core: CTAPHID ignores packets for other channels instead of failing, and rejects a
-          truncated INIT response with an IOException
-  - fido: PublicKeyCredentialUserEntity.fromMap() accepts a missing name or displayName,
-          which CTAP leaves optional, and returns it as an empty string instead of
-          throwing; PublicKeyCredentialCreationOptions.fromMap() still requires both
-  - fido: makeCredential no longer sends an empty user name or displayName to the
-          authenticator, which some keys rejected with INVALID_LENGTH
-  - fido: no longer depends on Moshi
-  - fido-ui: the account picker labels a passkey by name, then displayName, then
-             "Passkey N", and shows an error instead of "0 available" when user
-             information cannot be read
+  - core: CTAPHID ignores packets for other channels and, while connecting, INIT
+          responses for other applications' nonces, instead of failing; it traces only
+          its own channel and rejects a truncated INIT response with an IOException
+  - core: a cancelled CTAPHID command sends CTAPHID_CANCEL once, and again for each
+          keepalive from the key, never for other channels' reports; it fails with an
+          IOException when no packet of its response arrives for 5 seconds
+  - core: NdefUtils rejects malformed NDEF records with IllegalArgumentException instead
+          of BufferUnderflowException or NegativeArraySizeException
+  - android: OtpActivity returns RESULT_ERROR for an invalid NDEF record instead of
+             crashing
   - fido: an empty pubKeyCredParams list now requests ES256 and RS256, as WebAuthn
           requires, instead of being sent empty or rejected over CTAP1
   - fido: without authenticatorSelection, makeCredential creates a non-discoverable
           credential, as WebAuthn requires, instead of a discoverable one
   - fido: makeCredential rejects a user id that is not 1 to 64 bytes long
+  - fido: makeCredential no longer sends an empty user name or displayName to the
+          authenticator, which some keys rejected with INVALID_LENGTH
+  - fido: PublicKeyCredentialUserEntity.fromMap() accepts a missing name or displayName,
+          which CTAP leaves optional, and returns it as an empty string instead of
+          throwing; PublicKeyCredentialCreationOptions.fromMap() still requires both
+  - fido: AttestationObject.toBytes(), and so the attestation object returned by
+          makeCredential, contains only fmt, authData and attStmt, as WebAuthn defines
+          it; largeBlobKey, epAtt and unsignedExtensionOutputs are no longer included
+          but are still returned by getLargeBlobKey(), getEnterpriseAttestation() and
+          getUnsignedExtensionOutputs(). KEY_LARGE_BLOB_KEY, KEY_EP_ATT and
+          KEY_UNSIGNED_EXTENSION_OUTPUTS are deprecated
   - fido: AuthenticatorAttestationResponse.getTransports() is unique and in
           lexicographical order
   - fido: AuthenticatorAttestationResponse.getPublicKey() returns the public key of
           ML-DSA credentials (COSE key type AKP) when the platform supports ML-DSA
+  - fido: Cose.getPublicKey() rejects a COSE key whose key type or curve does not match
+          its algorithm; AuthenticatorAttestationResponse.getPublicKey() is then null
   - fido: Ctap2Session.InfoData.getAlgorithms() returns PublicKeyCredentialParameters
           instead of the raw CBOR maps, which failed with ClassCastException when read
-  - fido: Cose.getPublicKey() rejects a COSE key whose key type does not match its
-          algorithm; AuthenticatorAttestationResponse.getPublicKey() is then null
-  - core: NdefUtils rejects malformed NDEF records with IllegalArgumentException instead
-          of BufferUnderflowException or NegativeArraySizeException
-  - android: OtpActivity returns RESULT_ERROR for an invalid NDEF record instead of
-             crashing
-  - yubiotp: calculateHmacSha1 accepts an empty challenge, uses the first 64 bytes of a
-             longer one, and rejects null with IllegalArgumentException
-  - fido: a truncated or malformed CTAP1 registration response fails with
-          IllegalArgumentException, or from register() with an IOException caused by
-          BadResponseException, instead of an unchecked buffer or index error
-  - piv: getBioMetadata() fails with an IOException caused by BadResponseException when
-         the retries are missing; a missing configured or temporary PIN flag reads as false
-  - piv: getPinMetadata(), getPukMetadata(), getManagementKeyMetadata() and
-         getSlotMetadata() fail with an IOException caused by BadResponseException when
-         the response is malformed or a required value is missing or unknown
-  - core, fido, management, oath, openpgp, piv, yubiotp: session and protocol classes
-          document that they are not thread-safe
-  - fido-ui: NfcAntennaHint accepts iconBorderColor to draw a border around the antenna
-             indicator
-  - piv: getCertificate(), getObject() and generateKey() fail with BadResponseException,
-         and getSlotMetadata() with an IOException caused by it, for malformed certificate
-         or public key data instead of an unchecked exception
   - fido: makeCredential fails with BadResponseException (over CTAP1, an IOException
           caused by it) when the authenticator returns a malformed credential public key,
           instead of an unchecked exception
+  - fido: large blobs are encrypted and decrypted with a single Cipher.doFinal() call
+  - fido: the largeBlob extension no longer requests largeBlobKey for a non-discoverable
+          credential, which authenticators reject; "preferred" reports supported: false
+          and "required" fails with ExtensionNotSupportedException
+  - fido: over CTAP1, a key handle the authenticator does not recognize no longer aborts
+          getAssertion or makeCredential, and key handles longer than 255 bytes are
+          skipped; Ctap1Session.authenticate() rejects them with IllegalArgumentException
+  - fido: over CTAP1, cancelling while makeCredential or getAssertion waits for touch
+          reports TIMEOUT, as over CTAP2, and an authenticator that wrongly accepts a
+          check-only request fails with OTHER_ERROR instead of an IOException
+  - fido: a truncated or malformed CTAP1 registration response fails with
+          IllegalArgumentException, or from register() with an IOException caused by
+          BadResponseException, instead of an unchecked buffer or index error
+  - fido: no longer depends on Moshi
+  - fido-ui: the account picker labels a passkey by name, then displayName, then
+             "Passkey N", and shows an error instead of "0 available" when user
+             information cannot be read
+  - fido-ui: the WebView bridge checks the frame, origin and message type before
+             reading a message, so an ArrayBuffer message no longer crashes the app
+  - fido-ui: requests longer than 64K chars are rejected with NotAllowedError: by the
+             injected script before sending, by the WebView bridge before parsing, and
+             by FidoClient makeCredential() and getAssertion(), which return a
+             WebAuthnClientException; a FIDO request whose activity cannot be started
+             returns the error instead of failing every later request with
+             "A FIDO request is already in progress"
+  - oath: a TOTP credential whose issuer or name starts with digits and a slash, such
+          as "15/x", is stored with its period even when it is the default 30, so it is
+          not read back with period 15; a credential id with a period too large for an
+          int is read as a name with the default period instead of failing
+          listCredentials() and calculateCodes() with NumberFormatException
+  - oath: calculateCode() fails with an IOException caused by BadResponseException
+          when the response is not valid TLV, instead of an unchecked exception
+  - piv: the PivProvider KeyStore's deleteEntry() also deletes the private key on
+         firmware 5.7.0 and later, except in the attestation slot (F9); on older
+         firmware it deletes only the certificate, as before, and from firmware 5.3.0
+         getKey() still returns the key that remains in the slot. On firmware 5.3.0 and
+         later, getKey() returns null for an empty slot and getEntry() returns a
+         TrustedCertificateEntry for a slot with a certificate but no key, instead of
+         throwing
+  - piv: the NONEwithECDSA, Ed25519, ML-DSA and RSA signatures of PivProvider start a
+         new message after sign(), also when signing fails, as JCA requires
+  - piv: getPinMetadata(), getPukMetadata(), getManagementKeyMetadata() and
+         getSlotMetadata() fail with an IOException caused by BadResponseException when
+         the response is malformed or a required value is missing or unknown
+  - piv: getBioMetadata() fails with an IOException caused by BadResponseException when
+         the retries are missing; a missing configured or temporary PIN flag reads as false
+  - piv: getCertificate(), getObject() and generateKey() fail with BadResponseException,
+         and getSlotMetadata() with an IOException caused by it, for malformed certificate
+         or public key data instead of an unchecked exception
+  - piv: a public key reported by the YubiKey is rejected when it holds more than 16
+         TLVs or repeats the key's tag
+  - yubiotp: calculateHmacSha1 accepts an empty challenge, uses the first 64 bytes of a
+             longer one, and rejects null with IllegalArgumentException
+  - core, fido, management, oath, openpgp, piv, yubiotp: session and protocol classes
+          document that they are not thread-safe
   - build: updated dependencies, GitHub Actions and the Gradle wrapper (9.9.2)
 * Version 3.3.0 (released 2026-10-29)
  ** new:

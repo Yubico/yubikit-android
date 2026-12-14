@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2019-2025 Yubico.
+ * Copyright (C) 2019-2026 Yubico.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -121,6 +121,15 @@ public class Tlv {
   }
 
   static Tlv parseFrom(ByteBuffer buffer) {
+    int tag = readTag(buffer);
+    int length = readLength(buffer);
+    byte[] value = new byte[length];
+    buffer.get(value);
+    return new Tlv(tag, value);
+  }
+
+  /** Reads a BER-TLV tag from the buffer. */
+  static int readTag(ByteBuffer buffer) {
     int tag = buffer.get() & 0xFF;
     if ((tag & 0x1F) == 0x1F) { // Long form tag
       tag = (tag << 8) | (buffer.get() & 0xFF);
@@ -135,7 +144,13 @@ public class Tlv {
         tagBytes++;
       }
     }
+    return tag;
+  }
 
+  /**
+   * Reads a BER-TLV length from the buffer, checking that the buffer holds a value of that length.
+   */
+  static int readLength(ByteBuffer buffer) {
     int length = buffer.get() & 0xFF;
     if (length == 0x80) {
       throw new IllegalArgumentException("Indefinite length not supported");
@@ -162,9 +177,6 @@ public class Tlv {
     if (length > buffer.remaining()) {
       throw new BufferUnderflowException();
     }
-
-    byte[] value = new byte[length];
-    buffer.get(value);
-    return new Tlv(tag, value);
+    return length;
   }
 }

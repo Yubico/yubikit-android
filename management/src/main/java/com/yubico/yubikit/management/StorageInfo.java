@@ -17,9 +17,7 @@
 package com.yubico.yubikit.management;
 
 import com.yubico.yubikit.core.application.BadResponseException;
-import com.yubico.yubikit.core.util.Tlv;
 import com.yubico.yubikit.core.util.Tlvs;
-import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -47,6 +45,8 @@ public final class StorageInfo {
 
   static final int TAG_STORAGE_INFO = 0x01;
   private static final int ENTRY_SIZE = 5;
+  // The device sends one TLV; the cap leaves room for TLVs added by later firmware
+  private static final int MAX_TLVS = 64;
 
   private final List<Entry> entries;
 
@@ -88,29 +88,14 @@ public final class StorageInfo {
    *
    * <p>The response must contain exactly one TLV with tag {@code 0x01}, whose value is a sequence
    * of 5-byte records: id (1 byte), objects (2 bytes, big-endian) and pages (2 bytes, big-endian).
-   * Additional well-formed TLVs with other tags are ignored.
+   * Additional well-formed TLVs with other tags are ignored, up to 64 TLVs in total.
    *
    * @param response the encoded response
    * @return the parsed StorageInfo
    * @throws BadResponseException if the response is malformed
    */
   static StorageInfo parse(byte[] response) throws BadResponseException {
-    List<Tlv> tlvs;
-    try {
-      tlvs = Tlvs.decodeList(response);
-    } catch (IllegalArgumentException | BufferUnderflowException e) {
-      throw new BadResponseException("Malformed storage info TLV encoding", e);
-    }
-
-    byte[] payload = null;
-    for (Tlv tlv : tlvs) {
-      if (tlv.getTag() == TAG_STORAGE_INFO) {
-        if (payload != null) {
-          throw new BadResponseException("Duplicate storage info TLV with tag 0x01");
-        }
-        payload = tlv.getValue();
-      }
-    }
+    byte[] payload = Tlvs.findValues(response, MAX_TLVS, TAG_STORAGE_INFO).get(TAG_STORAGE_INFO);
     if (payload == null) {
       throw new BadResponseException("Missing storage info TLV with tag 0x01");
     }

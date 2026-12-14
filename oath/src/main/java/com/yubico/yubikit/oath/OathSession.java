@@ -35,6 +35,7 @@ import com.yubico.yubikit.core.util.Tlv;
 import com.yubico.yubikit.core.util.Tlvs;
 import com.yubico.yubikit.core.util.ZeroingByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.security.InvalidKeyException;
 import java.security.MessageDigest;
@@ -494,7 +495,8 @@ public class OathSession extends ApplicationSession<OathSession> {
    *
    * @param credential credential that will get new code
    * @return calculated code
-   * @throws IOException in case of connection error
+   * @throws IOException in case of connection error, or if the response is malformed (caused by a
+   *     {@link BadResponseException})
    * @throws ApduException in case of communication error
    */
   public Code calculateCode(Credential credential) throws IOException, ApduException {
@@ -507,7 +509,8 @@ public class OathSession extends ApplicationSession<OathSession> {
    * @param credential credential that will get new code
    * @param timestamp the timestamp which is used as start point for TOTP, this is ignored for HOTP
    * @return a new code
-   * @throws IOException in case of connection error
+   * @throws IOException in case of connection error, or if the response is malformed (caused by a
+   *     {@link BadResponseException})
    * @throws ApduException in case of communication error
    */
   public Code calculateCode(Credential credential, @Nullable Long timestamp)
@@ -535,7 +538,13 @@ public class OathSession extends ApplicationSession<OathSession> {
         protocol.sendAndReceive(new Apdu(0, INS_CALCULATE, 0, 1, Tlvs.encodeMap(requestTlv)));
     String value;
     try {
-      CalculateResponse response = new CalculateResponse(Tlv.parse(data));
+      Tlv tlv;
+      try {
+        tlv = Tlv.parse(data);
+      } catch (IllegalArgumentException | BufferUnderflowException e) {
+        throw new BadResponseException("Malformed TLV encoding", e);
+      }
+      CalculateResponse response = new CalculateResponse(tlv);
       if (response.response.length != 4) {
         throw new BadResponseException("Unexpected response length: " + response.response.length);
       }

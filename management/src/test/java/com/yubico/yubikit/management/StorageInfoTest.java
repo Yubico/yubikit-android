@@ -107,13 +107,14 @@ public class StorageInfoTest {
 
   @Test
   public void parsesLongFormLengths() throws Exception {
-    for (int count : new int[] {26, 60}) {
+    // 256 is the largest list: one entry for each one-byte id, 1280 bytes in one TLV
+    for (int count : new int[] {26, 60, 256}) {
       ByteArrayOutputStream payload = new ByteArrayOutputStream();
       for (int id = 0; id < count; id++) {
         payload.write(bytes(id, 0, id, 0, 1), 0, 5);
       }
       byte[] encoded = new Tlv(0x01, payload.toByteArray()).getBytes();
-      // 130 bytes use the 0x81 form, 300 bytes the 0x82 form.
+      // 130 bytes use the 0x81 form, 300 and 1280 bytes the 0x82 form.
       assertEquals(count == 26 ? 0x81 : 0x82, encoded[1] & 0xff);
 
       StorageInfo info = StorageInfo.parse(encoded);
@@ -134,6 +135,17 @@ public class StorageInfoTest {
             concat(metadata, STORAGE_RESPONSE, metadata))) {
       assertEquals(STORAGE_INFO, StorageInfo.parse(encoded));
     }
+  }
+
+  @Test
+  public void rejectsMoreThan64Tlvs() throws Exception {
+    byte[][] parts = new byte[64][];
+    parts[0] = STORAGE_RESPONSE;
+    for (int i = 1; i < parts.length; i++) {
+      parts[i] = bytes(0x02, 0x00);
+    }
+    assertEquals(STORAGE_INFO, StorageInfo.parse(concat(parts)));
+    assertBadResponse(concat(concat(parts), bytes(0x02, 0x00)));
   }
 
   @Test

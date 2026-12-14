@@ -18,6 +18,7 @@ package com.yubico.yubikit.fido.client.extensions;
 
 import static com.yubico.yubikit.fido.client.extensions.ExtensionTestHelper.creation;
 import static com.yubico.yubikit.fido.client.extensions.ExtensionTestHelper.request;
+import static com.yubico.yubikit.fido.client.extensions.ExtensionTestHelper.rkSession;
 import static com.yubico.yubikit.fido.client.extensions.ExtensionTestHelper.session;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
@@ -30,7 +31,11 @@ import static org.mockito.Mockito.when;
 import com.yubico.yubikit.fido.client.ClientError;
 import com.yubico.yubikit.fido.ctap.Ctap2Session;
 import com.yubico.yubikit.fido.ctap.PinUvAuthProtocol;
+import com.yubico.yubikit.fido.webauthn.AttestationObject;
+import com.yubico.yubikit.fido.webauthn.AuthenticatorSelectionCriteria;
+import com.yubico.yubikit.fido.webauthn.ResidentKeyRequirement;
 import com.yubico.yubikit.fido.webauthn.SerializationType;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -48,18 +53,72 @@ public class LargeBlobExtensionTest {
   private final LargeBlobExtension extension = new LargeBlobExtension();
   private final PinUvAuthProtocol pinUvAuth = mock(PinUvAuthProtocol.class);
 
+  private static final Map<String, ?> PREFERRED =
+      Collections.singletonMap(LARGE_BLOB, Collections.singletonMap("support", "preferred"));
+  private static final Map<String, ?> REQUIRED =
+      Collections.singletonMap(LARGE_BLOB, Collections.singletonMap("support", "required"));
+
+  private static AuthenticatorSelectionCriteria residentKey(String residentKey) {
+    return new AuthenticatorSelectionCriteria(null, residentKey, null);
+  }
+
   @Test
   public void makeCredentialPreferredRequestsKey() {
-    Extension.RegistrationProcessor processor =
-        extension.makeCredential(
-            session(),
-            creation(
-                Collections.singletonMap(
-                    LARGE_BLOB, Collections.singletonMap("support", "preferred"))),
-            pinUvAuth);
+    for (Extension.RegistrationProcessor processor :
+        Arrays.asList(
+            extension.makeCredential(
+                session(),
+                creation(PREFERRED, residentKey(ResidentKeyRequirement.REQUIRED)),
+                pinUvAuth),
+            extension.makeCredential(
+                rkSession(),
+                creation(PREFERRED, residentKey(ResidentKeyRequirement.PREFERRED)),
+                pinUvAuth))) {
+      assertNotNull(processor);
+      assertEquals(Boolean.TRUE, processor.getInput(null).get(LARGE_BLOB_KEY));
+    }
+  }
 
-    assertNotNull(processor);
-    assertEquals(Boolean.TRUE, processor.getInput(null).get(LARGE_BLOB_KEY));
+  /** CTAP rejects largeBlobKey without rk, so it is not requested for a non-discoverable key. */
+  @Test
+  public void makeCredentialPreferredWithoutResidentKeyReportsUnsupported() {
+    for (Extension.RegistrationProcessor processor :
+        Arrays.asList(
+            extension.makeCredential(session(), creation(PREFERRED), pinUvAuth),
+            extension.makeCredential(
+                rkSession(),
+                creation(PREFERRED, residentKey(ResidentKeyRequirement.DISCOURAGED)),
+                pinUvAuth),
+            extension.makeCredential(
+                session(),
+                creation(PREFERRED, residentKey(ResidentKeyRequirement.PREFERRED)),
+                pinUvAuth))) {
+      assertNotNull(processor);
+      assertTrue(processor.getInput(null).isEmpty());
+      assertEquals(
+          Collections.singletonMap(LARGE_BLOB, Collections.singletonMap("supported", false)),
+          processor
+              .getOutput(mock(AttestationObject.class), null)
+              .getClientExtensionResult(SerializationType.CBOR));
+    }
+  }
+
+  @Test
+  public void makeCredentialRequiredWithoutResidentKeyThrows() {
+    Ctap2Session ctap =
+        ExtensionTestHelper.session(
+            Collections.singletonList(LARGE_BLOB_KEY),
+            Collections.singletonMap("largeBlobs", true),
+            32);
+    assertNotNull(
+        extension.makeCredential(
+            ctap, creation(REQUIRED, residentKey(ResidentKeyRequirement.REQUIRED)), pinUvAuth));
+
+    ExtensionNotSupportedException e =
+        assertThrows(
+            ExtensionNotSupportedException.class,
+            () -> extension.makeCredential(ctap, creation(REQUIRED), pinUvAuth));
+    assertEquals(ClientError.Code.CONFIGURATION_UNSUPPORTED, e.getCode());
   }
 
   @Test

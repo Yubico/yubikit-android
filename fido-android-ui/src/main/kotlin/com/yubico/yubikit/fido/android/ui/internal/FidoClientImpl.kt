@@ -37,7 +37,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 internal class FidoClientImpl : FidoClient {
-    private data class FidoRequest(
+    internal data class FidoRequest(
         val operation: FidoClientService.Operation,
         val origin: Origin,
         val clientDataHash: String?,
@@ -70,6 +70,10 @@ internal class FidoClientImpl : FidoClient {
         extensions?.let { FidoConfigManager.setExtensions(it) }
     }
 
+    internal constructor(launcher: ActivityResultLauncher<FidoRequest>) {
+        this.launcher = launcher
+    }
+
     private fun checkMainThread() {
         check(Looper.myLooper() == Looper.getMainLooper()) {
             "FidoClient must be called from the main thread. " +
@@ -95,15 +99,28 @@ internal class FidoClientImpl : FidoClient {
         callerLabel: String?,
     ): Result<String> {
         checkMainThread()
+        if (request.length > FidoMessageBridge.MAX_MESSAGE_LENGTH) {
+            return Result.failure(WebAuthnClientException("NotAllowedError", "Request is too large"))
+        }
         return suspendCancellableCoroutine { continuation ->
             if (currentContinuation != null) {
                 continuation.resumeWithException(IllegalStateException("A FIDO request is already in progress"))
                 return@suspendCancellableCoroutine
             }
             currentContinuation = continuation
-            launcher.launch(FidoRequest(type, origin, clientDataHash, request, callerLabel))
             continuation.invokeOnCancellation {
-                currentContinuation = null
+                if (currentContinuation === continuation) {
+                    currentContinuation = null
+                }
+            }
+            try {
+                launcher.launch(FidoRequest(type, origin, clientDataHash, request, callerLabel))
+            } catch (e: Exception) {
+                // e.g. a request too large for the Intent; don't leave the request pending
+                if (currentContinuation === continuation) {
+                    currentContinuation = null
+                }
+                continuation.resume(Result.failure(e))
             }
         }
     }

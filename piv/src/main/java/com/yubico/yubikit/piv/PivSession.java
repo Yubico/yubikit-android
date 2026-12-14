@@ -219,6 +219,9 @@ public class PivSession extends ApplicationSession<PivSession> {
   static final int TAG_METADATA_BIO_CONFIGURED = 0x07;
   static final int TAG_METADATA_TEMPORARY_PIN = 0x08;
 
+  // Public keys hold one or two TLVs; the cap leaves room for TLVs added by later firmware
+  private static final int MAX_PUBLIC_KEY_TLVS = 16;
+
   static final byte ORIGIN_GENERATED = 1;
   static final byte ORIGIN_IMPORTED = 2;
 
@@ -1231,14 +1234,8 @@ public class PivSession extends ApplicationSession<PivSession> {
    * @throws IllegalArgumentException if the encoding is malformed or does not match the key type
    */
   static PublicKeyValues parsePublicKeyFromDevice(KeyType keyType, byte[] encoded) {
-    Map<Integer, byte[]> dataObjects;
-    try {
-      dataObjects = Tlvs.decodeMap(encoded);
-    } catch (BufferUnderflowException e) {
-      throw new IllegalArgumentException("Malformed public key data", e);
-    }
-
     if (keyType.params.algorithm == KeyType.Algorithm.RSA) {
+      Map<Integer, byte[]> dataObjects = decodeKeyData(encoded, 0x81, 0x82);
       BigInteger modulus = new BigInteger(1, requireKeyData(dataObjects, 0x81, "RSA modulus"));
       BigInteger exponent = new BigInteger(1, requireKeyData(dataObjects, 0x82, "RSA exponent"));
       if (modulus.bitLength() != keyType.params.bitLength) {
@@ -1248,14 +1245,16 @@ public class PivSession extends ApplicationSession<PivSession> {
     } else if (keyType.params.algorithm == KeyType.Algorithm.MLDSA) {
       return new PublicKeyValues.MlDsa(
           ((KeyType.MlDsaKeyParams) keyType.params).getParameterValues(),
-          requireKeyData(dataObjects, TAG_PUBLIC_KEY_MLDSA, "ML-DSA key"));
+          requireKeyData(
+              decodeKeyData(encoded, TAG_PUBLIC_KEY_MLDSA), TAG_PUBLIC_KEY_MLDSA, "ML-DSA key"));
     } else if (keyType.params.algorithm == KeyType.Algorithm.MLKEM) {
       return new PublicKeyValues.MlKem(
           ((KeyType.MlKemKeyParams) keyType.params).getParameterValues(),
-          requireKeyData(dataObjects, TAG_PUBLIC_KEY_MLKEM, "ML-KEM key"));
+          requireKeyData(
+              decodeKeyData(encoded, TAG_PUBLIC_KEY_MLKEM), TAG_PUBLIC_KEY_MLKEM, "ML-KEM key"));
     } else {
       EllipticCurveValues curve = ((KeyType.EcKeyParams) keyType.params).getCurveParams();
-      byte[] point = requireKeyData(dataObjects, 0x86, "public key");
+      byte[] point = requireKeyData(decodeKeyData(encoded, 0x86), 0x86, "public key");
       int coordinateLength = (curve.getBitLength() + 7) / 8;
       if (keyType == KeyType.ED25519 || keyType == KeyType.X25519) {
         if (point.length != coordinateLength) {
@@ -1267,6 +1266,14 @@ public class PivSession extends ApplicationSession<PivSession> {
         throw new IllegalArgumentException("Invalid " + keyType + " public key length");
       }
       return PublicKeyValues.Ec.fromEncodedPoint(curve, point);
+    }
+  }
+
+  private static Map<Integer, byte[]> decodeKeyData(byte[] encoded, int... tags) {
+    try {
+      return Tlvs.findValues(encoded, MAX_PUBLIC_KEY_TLVS, tags);
+    } catch (BadResponseException e) {
+      throw new IllegalArgumentException("Malformed public key data", e);
     }
   }
 

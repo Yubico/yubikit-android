@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2022 Yubico.
+ * Copyright (C) 2020-2026 Yubico.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -82,5 +82,42 @@ public class CredentialIdUtilsTest {
     credentialId =
         CredentialIdUtils.formatId(idData.issuer, idData.accountName, OathType.HOTP, idData.period);
     Assert.assertEquals(hotpWithPeriod, new String(credentialId, StandardCharsets.UTF_8));
+  }
+
+  private static String format(String issuer, String name, int period) {
+    return new String(
+        CredentialIdUtils.formatId(issuer, name, OathType.TOTP, period), StandardCharsets.UTF_8);
+  }
+
+  private static CredentialIdUtils.CredentialIdData parse(String id) {
+    return CredentialIdUtils.parseId(id.getBytes(StandardCharsets.UTF_8), OathType.TOTP);
+  }
+
+  @Test
+  public void testPeriodPrefixInNameRoundTrips() {
+    Assert.assertEquals("30/15/x", format(null, "15/x", 30));
+    Assert.assertEquals("30/15/foo:bar", format("15/foo", "bar", 30));
+    Assert.assertEquals("60/15/x", format(null, "15/x", 60));
+    Assert.assertEquals("issuer:15/x", format("issuer", "15/x", 30));
+
+    CredentialIdUtils.CredentialIdData idData = parse(format(null, "15/x", 30));
+    Assert.assertNull(idData.issuer);
+    Assert.assertEquals("15/x", idData.accountName);
+    Assert.assertEquals(30, idData.period);
+
+    idData = parse(format("15/foo", "bar", 30));
+    Assert.assertEquals("15/foo", idData.issuer);
+    Assert.assertEquals("bar", idData.accountName);
+    Assert.assertEquals(30, idData.period);
+  }
+
+  @Test
+  public void testPeriodOutOfRangeIsReadAsName() {
+    CredentialIdUtils.CredentialIdData idData = parse("2147483648/x");
+    Assert.assertNull(idData.issuer);
+    Assert.assertEquals("2147483648/x", idData.accountName);
+    Assert.assertEquals(30, idData.period);
+
+    Assert.assertEquals("30/2147483648/x", format(idData.issuer, idData.accountName, 30));
   }
 }

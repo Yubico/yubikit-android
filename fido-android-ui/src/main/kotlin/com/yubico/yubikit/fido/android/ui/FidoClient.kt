@@ -84,6 +84,8 @@ public interface FidoClient {
      *   - [kotlinx.coroutines.CancellationException] if the user cancelled the operation
      *     or the security key was removed
      *   - [IllegalStateException] if a FIDO request is already in progress
+     *   - [WebAuthnClientException] with `NotAllowedError` if [request] is longer than 64K
+     *     characters
      */
     @MainThread
     public suspend fun makeCredential(
@@ -113,6 +115,8 @@ public interface FidoClient {
      *   - [kotlinx.coroutines.CancellationException] if the user cancelled the operation
      *     or the security key was removed
      *   - [IllegalStateException] if a FIDO request is already in progress
+     *   - [WebAuthnClientException] with `NotAllowedError` if [request] is longer than 64K
+     *     characters
      */
     @MainThread
     public suspend fun getAssertion(
